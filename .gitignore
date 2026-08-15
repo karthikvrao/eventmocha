@@ -1,0 +1,34 @@
+# Dependencies
+node_modules
+.pnpm-store/
+
+# Build artifacts
+dist/
+.turbo/
+.next/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.adk/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Local / Private workspace files
+.local/
+localfiles/
+*.private.json
+*-firebase-sa.json
+docs/private/
