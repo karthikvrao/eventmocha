@@ -1,0 +1,23 @@
+[project]
+name = "eventmocha-agent-svc"
+version = "0.1.0"
+description = "Multi-agent event experience service using Google ADK"
+requires-python = ">=3.11"
+dependencies = [
+    "google-adk>=1.38.0,<2.0.0",
+    "fastapi>=0.141.1",
+    "uvicorn[standard]>=0.52.3",
+    "pydantic-settings>=2.15.0",
+    "firebase-admin>=7.5.0",
+    "python-dotenv>=1.2.2",
+    "websockets>=15.0.1,<16",
+    "google-cloud-firestore>=2.28.1",
+    "google-cloud-storage>=3.13.1",
+    "google-genai>=2.18.1",
+    "pillow>=12.3.0",
+    "python-multipart>=0.0.32",
+    "pytz>=2026.3.post1",
+    "cryptography>=50.0.0",
+    "google-auth>=2.56.3",
+    "google-auth-oauthlib>=1.4.0",
+]
