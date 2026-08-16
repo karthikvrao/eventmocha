@@ -1,9 +1,3 @@
-/**
- * TanStack Query hooks for event-related API operations.
- *
- * Acts as the frontend "store" for server state — handles caching,
- * refetching, loading states, and optimistic updates automatically.
- */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
 export interface EventItem {
@@ -76,8 +70,28 @@ export function useEvents() {
   return useQuery({
     queryKey: ['events'],
     queryFn: async () => {
-      // Phase 2 mock fetch - will connect to /api/events in Phase 3.1
       return { items: [...localEventsStore] };
+    },
+  });
+}
+
+export function useEvent(id: string) {
+  return useQuery({
+    queryKey: ['events', id],
+    queryFn: async () => {
+      const found = localEventsStore.find(e => e.id === id);
+      if (found) return found;
+      return {
+        id,
+        name: "New Event Space",
+        description: "Explore ideas, generate visuals, and plan event logistics with your AI agent.",
+        created_at: new Date().toISOString(),
+        status: "active",
+        metadata: {
+          event_type: "Conference",
+          mode: "Online"
+        }
+      } as EventItem;
     },
   });
 }

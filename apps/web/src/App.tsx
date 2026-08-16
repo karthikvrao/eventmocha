@@ -9,6 +9,7 @@ import { Toaster } from 'sonner'
 const SignInPage = lazy(() => import('./pages/SignInPage'))
 const SignUpPage = lazy(() => import('./pages/SignUpPage'))
 const EventsListPage = lazy(() => import('./pages/EventsListPage'))
+const EventSpacePage = lazy(() => import('./pages/EventSpacePage'))
 
 const queryClient = new QueryClient()
 
@@ -43,10 +44,7 @@ export function App() {
                 path="/events/:id"
                 element={
                   <ProtectedRoute>
-                    <div className="p-8 text-neutral-100 min-h-screen bg-neutral-950">
-                      <h1 className="text-2xl font-bold">Event Space Detail</h1>
-                      <p className="text-neutral-400 mt-2">Event detail</p>
-                    </div>
+                    <EventSpacePage />
                   </ProtectedRoute>
                 }
               />
