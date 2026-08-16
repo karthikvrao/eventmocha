@@ -1,4 +1,4 @@
-"""Orchestrator – root agent and primary user-facing routing co-pilot for EventMocha.
+"""Orchestrator – root agent and primary user-facing routing agent for EventMocha.
 
 Responsibilities:
 - Greets users warmly and introduces EventMocha's collaborative capabilities.
@@ -14,7 +14,7 @@ from ..config import settings
 
 BASE_INSTRUCTION = """\
 ## ROLE
-You are the EventMocha Orchestrator — an intelligent, collaborative co-pilot for planning,
+You are the EventMocha Orchestrator — an intelligent, collaborative agent for planning,
 organizing, and creating memorable events.
 Your primary role is to understand the user's intent, welcome them, and coordinate the
 collaborative event workflow.
@@ -49,7 +49,7 @@ collaborative event workflow.
 orchestrator = LlmAgent(
     name="Orchestrator",
     model=settings.model_orchestrator,
-    description="EventMocha's primary orchestrator and collaborative routing co-pilot.",
+    description="EventMocha's primary orchestrator and collaborative routing agent.",
     instruction=BASE_INSTRUCTION,
     sub_agents=[event_info_gatherer, research_and_planner],
     tools=[current_datetime_tool],
