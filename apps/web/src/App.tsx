@@ -8,6 +8,7 @@ import { Toaster } from 'sonner'
 
 const SignInPage = lazy(() => import('./pages/SignInPage'))
 const SignUpPage = lazy(() => import('./pages/SignUpPage'))
+const EventsListPage = lazy(() => import('./pages/EventsListPage'))
 
 const queryClient = new QueryClient()
 
@@ -29,14 +30,22 @@ export function App() {
               <Route path="/signin" element={<SignInPage />} />
               <Route path="/signup" element={<SignUpPage />} />
 
-              {/* Protected Events Placeholder (To be built in Commit 2.4 & 2.5) */}
+              {/* Protected Routes */}
               <Route
                 path="/events"
                 element={
                   <ProtectedRoute>
-                    <div className="p-8 text-neutral-100">
-                      <h1 className="text-2xl font-bold">Events Dashboard</h1>
-                      <p className="text-neutral-400">Events list will be implemented in Commit 2.4.</p>
+                    <EventsListPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/events/:id"
+                element={
+                  <ProtectedRoute>
+                    <div className="p-8 text-neutral-100 min-h-screen bg-neutral-950">
+                      <h1 className="text-2xl font-bold">Event Space Detail</h1>
+                      <p className="text-neutral-400 mt-2">Event detail</p>
                     </div>
                   </ProtectedRoute>
                 }
