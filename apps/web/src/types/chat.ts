@@ -1,3 +1,23 @@
+// Server -> client WebSocket message types
+export const WS_MESSAGE_TYPES = {
+  MESSAGE: 'message',
+  STATE_UPDATE: 'state_update',
+  ERROR: 'error',
+  STREAM: 'stream',
+} as const;
+
+export type WsMessageType = typeof WS_MESSAGE_TYPES[keyof typeof WS_MESSAGE_TYPES];
+
+// Server -> client WebSocket message envelope
+export interface WsAgentMessage {
+  type: 'message' | 'thinking' | 'error' | 'state_update' | 'stream';
+  author?: string;
+  text?: string;
+  media_refs?: MediaRef[];
+  html_content?: string;
+  event_info?: Record<string, unknown>;
+}
+
 export const ASSET_TYPES = {
   IMAGE: 'image',
   VIDEO: 'video',

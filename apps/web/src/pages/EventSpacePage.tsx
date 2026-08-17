@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { useParams } from 'react-router';
+import { useParams, useNavigate } from 'react-router';
 import { Navbar } from '../components/Navbar';
 import { CreateEventModal } from '../components/modals/CreateEventModal';
 import { FilterBar } from '../components/eventspace/FilterBar';
@@ -10,57 +10,11 @@ import { ChatMessage } from '../components/eventspace/ChatMessage';
 import { MediaViewerModal } from '../components/modals/MediaViewerModal';
 import type { MediaItem } from '../components/modals/MediaViewerModal';
 import { useEvent, useCreateEvent } from '../hooks/useEvents';
-import type { ChatMessage as ChatMessageType, ContentCard as ContentCardType } from '../types/chat';
-
-const INITIAL_MOCK_CONTENT: ContentCardType[] = [
-  {
-    id: "card-poster-1",
-    title: "Keynote Teaser Poster",
-    asset_type: "image",
-    content_category: "images",
-    public_url: "https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=1200&q=80",
-    created_at: new Date().toISOString()
-  },
-  {
-    id: "card-video-1",
-    title: "Cinematic Veo Teaser Video",
-    asset_type: "video",
-    content_category: "videos",
-    public_url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    created_at: new Date().toISOString()
-  },
-  {
-    id: "card-email-1",
-    title: "Official Attendee Invitation Email",
-    asset_type: "document",
-    content_category: "email",
-    public_url: "",
-    subject: "You're Invited: Experience the Future of Multi-Agent AI",
-    html_content: `
-      <div style="font-family: inherit; color: #e5e5e5; line-height: 1.6;">
-        <h2 style="color: #f59e0b; margin-top: 0;">You're Invited!</h2>
-        <p>Join us for an exclusive, hands-on session exploring next-generation collaborative agents and real-time storytelling.</p>
-        <div style="background: rgba(255,255,255,0.05); padding: 16px; border-radius: 12px; margin: 16px 0;">
-          <strong>Date:</strong> October 15, 2026<br/>
-          <strong>Location:</strong> San Francisco & Live Online
-        </div>
-        <p>Reserve your spot today to receive early access to workshops and interactive demos.</p>
-      </div>
-    `,
-    created_at: new Date().toISOString()
-  }
-];
-
-const INITIAL_MOCK_MESSAGES: ChatMessageType[] = [
-  {
-    role: "agent",
-    text: "Welcome to your event space! I'm your collaborative agent. I can help brainstorm event concepts, draft invitations, design posters, or produce teaser videos. What shall we work on first?",
-    timestamp: "Just now"
-  }
-];
+import { useEventSession } from '../hooks/useEventSession';
 
 export default function EventSpacePage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   
   // UI State
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(256);
@@ -79,35 +33,40 @@ export default function EventSpacePage() {
   const isDraggingLeft = useRef(false);
   const isDraggingRight = useRef(false);
 
-  // Mock messages & content cards for Phase 2
-  const [messages, setMessages] = useState<ChatMessageType[]>(INITIAL_MOCK_MESSAGES);
-  const contentCards = INITIAL_MOCK_CONTENT;
+  // 1. Session & Live Data Management
+  const {
+    messages,
+    contentCards,
+    isChatConnected,
+    isAgentThinking,
+    handleSendMessage,
+  } = useEventSession(id || '');
 
   const { data: eventData } = useEvent(id || '');
-  const activeEventName = eventData?.name || "Loading...";
+  const activeEventName = eventData?.name || 'Loading...';
   const createEventMutation = useCreateEvent();
 
   // Sidebar drag handlers
-  const handleLeftMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const handleLeftMouseDown = (mouseEvent: React.MouseEvent) => {
+    mouseEvent.preventDefault();
     isDraggingLeft.current = true;
     setIsResizing(true);
   };
 
-  const handleRightMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const handleRightMouseDown = (mouseEvent: React.MouseEvent) => {
+    mouseEvent.preventDefault();
     isDraggingRight.current = true;
     setIsResizing(true);
   };
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
+    const handleMouseMove = (mouseEvent: MouseEvent) => {
       if (isDraggingLeft.current) {
-        const newWidth = Math.max(200, Math.min(400, e.clientX));
+        const newWidth = Math.max(200, Math.min(400, mouseEvent.clientX));
         setLeftSidebarWidth(newWidth);
       }
       if (isDraggingRight.current) {
-        const newWidth = Math.max(280, Math.min(500, window.innerWidth - e.clientX));
+        const newWidth = Math.max(280, Math.min(500, window.innerWidth - mouseEvent.clientX));
         setRightSidebarWidth(newWidth);
       }
     };
@@ -128,55 +87,48 @@ export default function EventSpacePage() {
     };
   }, []);
 
-  const handleCreateEvent = async (eventData: { name: string; description?: string; type?: string }) => {
-    await createEventMutation.mutateAsync({
-      name: eventData.name,
-      description: eventData.description,
-      event_type: eventData.type,
-    });
-    setIsModalOpen(false);
-  };
-
-  const handleSendMessage = (text: string) => {
-    const userMsg: ChatMessageType = {
-      role: 'user',
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    const agentReply: ChatMessageType = {
-      role: 'agent',
-      text: `Got it! I'm analyzing your request: "${text}". In the next phase, I'll connect to the ADK Python backend to generate live multimodal assets and run grounding research.`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setMessages(prev => [...prev, userMsg, agentReply]);
+  const handleCreateEvent = async (newEventData: { name: string; description?: string; type?: string }) => {
+    try {
+      const result = await createEventMutation.mutateAsync({
+        name: newEventData.name,
+        description: newEventData.description,
+        event_type: newEventData.type,
+      });
+      setIsModalOpen(false);
+      navigate(`/events/${result.event_id}`);
+    } catch (createError) {
+      console.error('Failed to create event:', createError);
+    }
   };
 
   const handleToggleFavorite = (cardId: string) => {
-    setFavorites(prev => ({ ...prev, [cardId]: !prev[cardId] }));
+    setFavorites(previousFavorites => ({ ...previousFavorites, [cardId]: !previousFavorites[cardId] }));
   };
 
   const handleToggleSelect = (cardId: string) => {
-    setSelectedContentIds(prev => 
-      prev.includes(cardId) ? prev.filter(i => i !== cardId) : [...prev, cardId]
+    setSelectedContentIds(previousSelected => 
+      previousSelected.includes(cardId) 
+        ? previousSelected.filter(existingId => existingId !== cardId) 
+        : [...previousSelected, cardId]
     );
   };
 
-  const filteredContent = contentCards.filter(item => {
+  const filteredContent = contentCards.filter(contentItem => {
     if (activeFilter === 'all') return true;
-    if (activeFilter === 'favorites') return !!favorites[item.id];
-    return item.content_category === activeFilter;
+    if (activeFilter === 'favorites') return !!favorites[contentItem.id];
+    return contentItem.content_category === activeFilter;
   });
 
   const viewerItems: MediaItem[] = contentCards
-    .filter(c => c.public_url)
-    .map(c => ({
-      id: c.id,
-      title: c.title,
-      type: c.asset_type === 'video' ? 'video' : 'poster',
-      image: c.public_url,
-      timestamp: new Date(c.created_at).toLocaleDateString(),
-      isFavorite: !!favorites[c.id],
-      isSelected: selectedContentIds.includes(c.id)
+    .filter(contentItem => contentItem.public_url)
+    .map(contentItem => ({
+      id: contentItem.id,
+      title: contentItem.title,
+      type: contentItem.asset_type === 'video' ? 'video' : 'poster',
+      image: contentItem.public_url,
+      timestamp: new Date(contentItem.created_at).toLocaleDateString(),
+      isFavorite: !!favorites[contentItem.id],
+      isSelected: selectedContentIds.includes(contentItem.id)
     }));
 
   return (
@@ -206,25 +158,25 @@ export default function EventSpacePage() {
             {filteredContent.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-8 text-neutral-500">
                 <p className="text-sm font-semibold">No assets found in this filter.</p>
-                <p className="text-xs mt-1">Use the agent panel on the right to generate new event assets.</p>
+                <p className="text-xs mt-1">Use the agent panel on the right to brainstorm event concepts and generate assets.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                {filteredContent.map((card, idx) => (
+                {filteredContent.map((contentCard, cardIndex) => (
                   <ContentCard
-                    key={card.id}
-                    id={card.id}
-                    title={card.title}
-                    type={card.asset_type === 'video' ? 'video' : card.content_category === 'email' ? 'email' : 'poster'}
-                    image={card.public_url}
-                    subject={card.subject}
-                    htmlContent={card.html_content}
-                    isFavorite={!!favorites[card.id]}
-                    isSelected={selectedContentIds.includes(card.id)}
-                    onFavorite={() => handleToggleFavorite(card.id)}
-                    onSelect={() => handleToggleSelect(card.id)}
+                    key={contentCard.id}
+                    id={contentCard.id}
+                    title={contentCard.title}
+                    type={contentCard.asset_type === 'video' ? 'video' : contentCard.content_category === 'email' ? 'email' : 'poster'}
+                    image={contentCard.public_url}
+                    subject={contentCard.subject}
+                    htmlContent={contentCard.html_content}
+                    isFavorite={!!favorites[contentCard.id]}
+                    isSelected={selectedContentIds.includes(contentCard.id)}
+                    onFavorite={() => handleToggleFavorite(contentCard.id)}
+                    onSelect={() => handleToggleSelect(contentCard.id)}
                     onOpenViewer={() => {
-                      setActiveViewerIndex(idx);
+                      setActiveViewerIndex(cardIndex);
                       setIsViewerOpen(true);
                     }}
                   />
@@ -241,21 +193,23 @@ export default function EventSpacePage() {
           isResizing={isResizing}
           onMouseDown={handleRightMouseDown}
           onToggle={() => setRightSidebarCollapsed(!rightSidebarCollapsed)}
-          selectedContent={contentCards.filter(c => selectedContentIds.includes(c.id))}
+          selectedContent={contentCards.filter(contentItem => selectedContentIds.includes(contentItem.id))}
           onRemoveSelected={handleToggleSelect}
           onSend={handleSendMessage}
+          connected={isChatConnected}
+          isThinking={isAgentThinking}
         >
-          {messages.map((msg, i) => (
+          {messages.map((chatMessage, messageIndex) => (
             <ChatMessage
-              key={i}
-              role={msg.role}
-              text={msg.text}
-              mediaRefs={msg.mediaRefs}
-              timestamp={msg.timestamp}
+              key={messageIndex}
+              role={chatMessage.role}
+              text={chatMessage.text}
+              mediaRefs={chatMessage.mediaRefs}
+              timestamp={chatMessage.timestamp}
               onMediaClick={(mediaId) => {
-                const idx = viewerItems.findIndex(v => v.id === mediaId);
-                if (idx !== -1) {
-                  setActiveViewerIndex(idx);
+                const targetIndex = viewerItems.findIndex(viewerItem => viewerItem.id === mediaId);
+                if (targetIndex !== -1) {
+                  setActiveViewerIndex(targetIndex);
                   setIsViewerOpen(true);
                 }
               }}

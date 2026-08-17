@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -27,12 +27,14 @@ interface AiAssistantPanelProps {
   isCollapsed: boolean;
   width?: number;
   isResizing?: boolean;
-  onMouseDown?: (e: React.MouseEvent) => void;
+  onMouseDown?: (event: React.MouseEvent) => void;
   onToggle: () => void;
   selectedContent?: SelectedContentItem[];
-  onRemoveSelected?: (id: string) => void;
+  onRemoveSelected?: (contentId: string) => void;
   children?: React.ReactNode;
-  onSend?: (text: string, files?: File[]) => void;
+  onSend?: (messageText: string, attachedFiles?: File[]) => void;
+  connected?: boolean;
+  isThinking?: boolean;
 }
 
 export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ 
@@ -45,27 +47,37 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onRemoveSelected,
   children,
   onSend,
+  connected = false,
+  isThinking = false,
 }) => {
-  const [input, setInput] = useState('');
-  const [attachments, setAttachments] = useState<File[]>([]);
+  const [inputMessage, setInputMessage] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messageContainerRef = useRef<HTMLDivElement>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
-    setAttachments(prev => [...prev, ...files].slice(0, 5));
+  // Auto-scroll message feed to bottom
+  useEffect(() => {
+    if (messageContainerRef.current) {
+      messageContainerRef.current.scrollTop = messageContainerRef.current.scrollHeight;
+    }
+  }, [children, isThinking]);
+
+  const handleFileChange = (changeEvent: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(changeEvent.target.files || []);
+    if (fileList.length === 0) return;
+    setAttachedFiles(previousFiles => [...previousFiles, ...fileList].slice(0, 5));
   };
 
   const handleSend = () => {
-    if (!input.trim() && attachments.length === 0) return;
-    onSend?.(input, attachments);
-    setInput('');
-    setAttachments([]);
+    if (!inputMessage.trim() && attachedFiles.length === 0) return;
+    onSend?.(inputMessage, attachedFiles);
+    setInputMessage('');
+    setAttachedFiles([]);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
+  const handleKeyDown = (keyboardEvent: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (keyboardEvent.key === 'Enter' && !keyboardEvent.shiftKey) {
+      keyboardEvent.preventDefault();
       handleSend();
     }
   };
@@ -124,11 +136,34 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   <p className="text-[11px] text-neutral-400">Collaborative content partner</p>
                 </div>
               </div>
+
+              {/* Live Connection Status Indicator */}
+              <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-neutral-900 border border-neutral-800">
+                <span className={cn(
+                  "w-2 h-2 rounded-full",
+                  connected ? "bg-emerald-400" : "bg-amber-400 animate-pulse"
+                )} />
+                <span className="text-[10px] font-medium text-neutral-400">
+                  {connected ? "Connected" : "Connecting"}
+                </span>
+              </div>
             </div>
 
             {/* Message Feed */}
-            <div className="flex-1 p-4 overflow-y-auto space-y-3">
+            <div ref={messageContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3">
               {children}
+
+              {/* Agent Thinking Indicator */}
+              {isThinking && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-neutral-900/60 border border-neutral-800 max-w-[85%] mr-auto shadow-sm animate-in fade-in">
+                  <span className="text-xs text-neutral-400">Thinking...</span>
+                  <span className="flex gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:0ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:150ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:300ms]" />
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Input Bar */}
@@ -136,14 +171,14 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               {/* Selected Context Chips */}
               {selectedContent.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                  {selectedContent.map(item => (
+                  {selectedContent.map(contentItem => (
                     <div 
-                      key={item.id}
+                      key={contentItem.id}
                       className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px] text-neutral-300"
                     >
-                      <span className="truncate max-w-[120px]">{item.title}</span>
+                      <span className="truncate max-w-[120px]">{contentItem.title}</span>
                       <button 
-                        onClick={() => onRemoveSelected?.(item.id)}
+                        onClick={() => onRemoveSelected?.(contentItem.id)}
                         className="hover:text-red-400 transition-colors cursor-pointer"
                       >
                         <X className="h-3 w-3" />
@@ -154,13 +189,13 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               )}
 
               {/* Attachments */}
-              {attachments.length > 0 && (
+              {attachedFiles.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {attachments.map((file, i) => (
-                    <div key={i} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[11px]">
-                      <span className="truncate max-w-[120px]">{file.name}</span>
+                  {attachedFiles.map((fileItem, fileIndex) => (
+                    <div key={fileIndex} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[11px]">
+                      <span className="truncate max-w-[120px]">{fileItem.name}</span>
                       <button 
-                        onClick={() => setAttachments(prev => prev.filter((_, idx) => idx !== i))}
+                        onClick={() => setAttachedFiles(previousFiles => previousFiles.filter((_, itemIndex) => itemIndex !== fileIndex))}
                         className="hover:text-red-400 cursor-pointer"
                       >
                         <X className="h-3 w-3" />
@@ -172,10 +207,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
               <div className="relative flex flex-col gap-2">
                 <Textarea 
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  value={inputMessage}
+                  onChange={(changeEvent) => setInputMessage(changeEvent.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Ask the agent to brainstorm themes, design posters, generate videos..."
+                  placeholder="Ask the agent to brainstorm themes, draft invitations, or plan logistics..."
                   className="min-h-[80px] p-3 text-xs bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 rounded-xl"
                 />
 
@@ -201,7 +236,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   <Button 
                     className="h-8 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-lg text-xs gap-1.5"
                     onClick={handleSend}
-                    disabled={!input.trim() && attachments.length === 0}
+                    disabled={!inputMessage.trim() && attachedFiles.length === 0}
                   >
                     <span>Send</span>
                     <Send className="h-3 w-3" />

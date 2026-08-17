@@ -1,122 +1,140 @@
+/**
+ * TanStack Query hooks for event and session API operations.
+ *
+ * Acts as the frontend "store" for server state — handles caching,
+ * refetching, loading states, and optimistic updates automatically.
+ */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiFetch, apiPost } from '../lib/api';
+
+// Types matching backend data schemas
+export interface EventMetadata {
+  target_audience?: string;
+  key_highlights?: string[];
+  speakers?: string[];
+  agenda_items?: string[];
+  location?: string;
+  contact_info?: string;
+  theme?: string;
+  specific_title?: string;
+  tagline?: string;
+  logo_urls?: Record<string, string>;
+  hosts?: string[];
+  specific_content_types?: string[];
+  event_type?: string;
+  mode?: string;
+}
 
 export interface EventItem {
   id: string;
+  name?: string;
+  description?: string;
+  start_time?: string;
+  end_time?: string;
+  created_by?: string;
+  updated_by?: string;
+  status?: string;
+  metadata?: EventMetadata;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PaginatedEventsResponse {
+  items: EventItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
+export interface InitChatResponse {
+  event_id: string;
+  session_id: string;
+}
+
+export interface CreateEventPayload {
   name: string;
   description?: string;
-  created_at?: string;
-  start_time?: string;
-  status?: string;
-  metadata?: {
-    event_type?: string;
-    mode?: string;
-    location?: string;
-    target_audience?: string;
-    theme?: string;
-  };
+  event_type?: string;
 }
 
-const INITIAL_MOCK_EVENTS: EventItem[] = [
-  {
-    id: "evt-dev-summit-2026",
-    name: "Global AI & Agent Developers Summit 2026",
-    description: "A premier gathering of AI engineers and multi-agent architects building next-gen autonomous applications.",
-    created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-    start_time: "2026-10-15T09:00:00+05:30",
-    status: "active",
-    metadata: {
-      event_type: "Conference",
-      mode: "Hybrid",
-      location: "San Francisco & Online",
-      target_audience: "AI Engineers & Developers",
-      theme: "Autonomous Futures"
-    }
-  },
-  {
-    id: "evt-hackathon-kickoff",
-    name: "Agentic Hackathon Kickoff & Jam Session",
-    description: "Hands-on collaborative session designing multimodal event storytelling and creative tools.",
-    created_at: new Date(Date.now() - 86400000).toISOString(),
-    start_time: "2026-09-01T14:00:00+05:30",
-    status: "active",
-    metadata: {
-      event_type: "Hackathon",
-      mode: "Online",
-      location: "Discord & Live Stream",
-      target_audience: "Hackathon Participants",
-      theme: "Creative Agents"
-    }
-  },
-  {
-    id: "evt-community-meetup",
-    name: "Full-Stack AI Community Meetup",
-    description: "Casual evening meetup discussing Google ADK, Gemini 2.5/3.x, and real-time audio workflows.",
-    created_at: new Date().toISOString(),
-    start_time: "2026-08-28T18:30:00+05:30",
-    status: "active",
-    metadata: {
-      event_type: "Meetup",
-      mode: "Offline",
-      location: "Downtown Innovation Hub",
-      target_audience: "Local Tech Community",
-      theme: "Modern AI Engineering"
-    }
-  }
-];
+// Centralized Query Keys for cache invalidation
+export const eventKeys = {
+  all: ['events'] as const,
+  list: (page: number, pageSize: number) => [...eventKeys.all, 'list', page, pageSize] as const,
+  detail: (eventId: string) => [...eventKeys.all, 'detail', eventId] as const,
+  media: (eventId: string, sessionId?: string) => [...eventKeys.all, 'media', eventId, sessionId] as const,
+  chat: (sessionId?: string) => ['chat', sessionId] as const,
+};
 
-let localEventsStore: EventItem[] = [...INITIAL_MOCK_EVENTS];
-
-export function useEvents() {
-  return useQuery({
-    queryKey: ['events'],
-    queryFn: async () => {
-      return { items: [...localEventsStore] };
-    },
+/**
+ * Fetch the authenticated user's events list with pagination.
+ */
+export function useEvents(pageNumber = 1, pageSize = 50) {
+  return useQuery<PaginatedEventsResponse>({
+    queryKey: eventKeys.list(pageNumber, pageSize),
+    queryFn: () => apiFetch<PaginatedEventsResponse>(`/api/events?page=${pageNumber}&page_size=${pageSize}`),
+    // Keep previous page data visible while the next page loads
+    placeholderData: (previousData) => previousData,
   });
 }
 
-export function useEvent(id: string) {
-  return useQuery({
-    queryKey: ['events', id],
-    queryFn: async () => {
-      const found = localEventsStore.find(e => e.id === id);
-      if (found) return found;
-      return {
-        id,
-        name: "New Event Space",
-        description: "Explore ideas, generate visuals, and plan event logistics with your AI agent.",
-        created_at: new Date().toISOString(),
-        status: "active",
-        metadata: {
-          event_type: "Conference",
-          mode: "Online"
-        }
-      } as EventItem;
-    },
+/**
+ * Fetch a single event document by its ID.
+ */
+export function useEvent(eventId: string) {
+  return useQuery<EventItem>({
+    queryKey: eventKeys.detail(eventId),
+    queryFn: () => apiFetch<EventItem>(`/api/events/${eventId}`),
+    enabled: !!eventId,
   });
 }
 
+/**
+ * Fetch media assets for a specific event (and optionally filtered by session_id).
+ */
+export function useEventMedia(eventId: string, sessionId?: string) {
+  return useQuery<{ media_assets: unknown[] }>({
+    queryKey: eventKeys.media(eventId, sessionId),
+    queryFn: () => {
+      let queryPath = `/api/events/${eventId}/media`;
+      if (sessionId) {
+        queryPath += `?session_id=${sessionId}`;
+      }
+      return apiFetch<{ media_assets: unknown[] }>(queryPath);
+    },
+    enabled: !!eventId && !!sessionId,
+  });
+}
+
+/**
+ * Fetch chat history for an active session.
+ */
+export function useChatHistory(sessionId?: string) {
+  return useQuery<{ messages: unknown[] }>({
+    queryKey: eventKeys.chat(sessionId),
+    queryFn: () => apiFetch<{ messages: unknown[] }>(`/api/chat/${sessionId || 'undefined'}/history`),
+    enabled: !!sessionId,
+  });
+}
+
+/**
+ * Create a new event and associated chat session via POST /api/chat/init.
+ * On success, invalidates the events list cache so the new event appears.
+ */
 export function useCreateEvent() {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (eventData: { name: string; description?: string; event_type?: string }) => {
-      const newId = `evt-${Date.now().toString(36)}`;
-      const newEvent: EventItem = {
-        id: newId,
-        name: eventData.name,
-        description: eventData.description,
-        created_at: new Date().toISOString(),
-        status: "active",
-        metadata: {
-          event_type: eventData.event_type || "Meetup",
-          mode: "Online"
-        }
-      };
-      localEventsStore = [newEvent, ...localEventsStore];
-      return { event_id: newId, event: newEvent };
-    },
+
+  return useMutation<InitChatResponse, Error, CreateEventPayload>({
+    mutationFn: (eventPayload) =>
+      apiPost<InitChatResponse>('/api/chat/init', {
+        name: eventPayload.name,
+        description: eventPayload.description,
+        event_type: eventPayload.event_type,
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['events'] });
-    }
+      // Invalidate events list so the new event shows up when user navigates back
+      queryClient.invalidateQueries({ queryKey: eventKeys.all });
+    },
   });
 }
