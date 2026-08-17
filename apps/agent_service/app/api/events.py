@@ -15,7 +15,7 @@ router = APIRouter(tags=["events"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/events", response_model=PaginatedEventsResponse)
+@router.get("/api/events", response_model=PaginatedEventsResponse)
 async def list_events(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -51,7 +51,7 @@ async def list_events(
     )
 
 
-@router.patch("/events/{event_id}", response_model=Event)
+@router.patch("/api/events/{event_id}", response_model=Event)
 async def patch_event(
     event_id: str,
     payload: UpdateEventRequest,
@@ -110,7 +110,7 @@ async def patch_event(
     return Event(**updated_event)
 
 
-@router.get("/events/{event_id}", response_model=Event)
+@router.get("/api/events/{event_id}", response_model=Event)
 async def get_event(
     event_id: str,
     user: Dict[str, Any] = Depends(get_current_user),
@@ -142,7 +142,7 @@ async def get_event(
     return Event(**event_dict)
 
 
-@router.get("/events/{event_id}/media")
+@router.get("/api/events/{event_id}/media")
 async def get_event_media(
     event_id: str,
     session_id: str = Query(None),
@@ -171,7 +171,7 @@ async def get_event_media(
         )
 
 
-@router.get("/events/{event_id}/session")
+@router.get("/api/events/{event_id}/session")
 async def get_event_session(
     event_id: str,
     user: Dict[str, Any] = Depends(get_current_user),

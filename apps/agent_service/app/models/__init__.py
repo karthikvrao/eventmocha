@@ -5,6 +5,10 @@ from .events import (
     UpdateEventRequest,
     PaginatedEventsResponse,
 )
+from .chat import (
+    InitChatRequest,
+    InitChatResponse,
+)
 
 __all__ = [
     "Event",
@@ -12,4 +16,6 @@ __all__ = [
     "CreateEventRequest",
     "UpdateEventRequest",
     "PaginatedEventsResponse",
+    "InitChatRequest",
+    "InitChatResponse",
 ]
