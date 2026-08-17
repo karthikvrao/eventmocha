@@ -10,6 +10,7 @@ from google.adk.tools import ToolContext, FunctionTool
 from google.genai import types
 from ..tools.datetime_tool import current_datetime_tool
 from ..config import settings
+from ..services import firestore_service
 
 
 def _split_list(value: str) -> list[str]:
@@ -29,7 +30,7 @@ async def save_event_info(
     start_time: str = "",   # ISO 8601 with timezone, e.g. "2026-09-15T09:00:00+05:30"
     end_time: str = "",     # ISO 8601 with timezone, e.g. "2026-09-15T18:00:00+05:30"
     # ── EventMetadata fields ──────────────────────────────────────────────────
-    event_type: str = "",              # Category: Conference, Meetup, Workshop, Hackathon…
+    event_type: str = "",              # Category: Conference, Meetup, Workshop…
     mode: str = "",                    # Delivery: Online, Offline, or Hybrid
     location: str = "",                # Venue name, city, or online platform
     target_audience: str = "",         # Who the event is for
@@ -50,8 +51,34 @@ async def save_event_info(
     Each call deep-merges new non-empty values into existing state so previously
     saved fields are preserved.
 
-    For list-type fields pass a comma-separated string, e.g.
+    For list-type fields (key_highlights, speakers, agenda_items, hosts,
+    specific_content_types) pass a comma-separated string, e.g.
     "Alice, Bob" → stored as ["Alice", "Bob"].
+
+    Args:
+        tool_context: Injected by ADK — used to write to session state.
+        name: Name / title of the event.
+        description: Brief overview of the event and its purpose.
+        start_time: When the event starts (date, time, timezone).
+        end_time: When the event ends (date, time, timezone).
+        event_type: Category of event — Conference, Meetup, Workshop, Concert, etc.
+        mode: Delivery format — Online, Offline, or Hybrid.
+        location: Venue name, city, or online platform URL.
+        target_audience: Who the event is for (role, industry, interests).
+        key_highlights: Main attractions or agenda items (comma-separated).
+        speakers: Speaker names (comma-separated).
+        agenda_items: Agenda line items (comma-separated).
+        hosts: Hosting organisation(s) or person(s) (comma-separated).
+        tagline: Short punchy phrase that captures the event spirit.
+        theme: Visual or tonal theme, e.g. Formal, Fun, Futuristic.
+        contact_info: Email, website, or phone for enquiries.
+        specific_content_types: Content types requested (comma-separated), e.g.
+            "social post, email invite, poster, video teaser".
+        user_instructions: Special tone, branding, or creative direction that
+            applies to ALL generated content.
+
+    Returns:
+        Confirmation dict listing which fields were updated.
     """
     try:
         # ── Build top-level scalar updates ────────────────────────────────────
@@ -115,14 +142,22 @@ async def save_event_info(
         if user_instructions:
             saved_fields.append("user_instructions")
 
-        # ── Persistence Hook ──────────────────────────────────────────────────
-        # Will be connected to Firestore service in Phase 3.1
-        event_id = tool_context.state.get("event_id") or "session_only"
+        # ── Database Persistence ───────────────────────────────────────────────
+        event_id = tool_context.state.get("event_id")
+        if not event_id:
+            return {"status": "error", "error": "No event_id found in session state"}
+
+        # Build the payload for Firestore — same nested shape as event_info.
+        firestore_payload = dict(updated_event_info)
+        if user_instructions:
+            firestore_payload["user_instructions"] = user_instructions
+
+        await firestore_service.update_event(event_id, firestore_payload)
 
         return {
             "status": "saved",
             "fields_updated": saved_fields,
-            "event_id": event_id or "session_only",
+            "event_id": event_id,
         }
     except Exception as exc:
         return {"status": "error", "error": str(exc)}

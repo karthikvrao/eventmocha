@@ -1,41 +1,37 @@
 import logging
-import uuid
-from datetime import datetime
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..models.events import (
-    CreateEventRequest,
     Event,
-    EventMetadata,
     PaginatedEventsResponse,
     UpdateEventRequest,
 )
-from ..services import event_storage
+from ..services import firestore_service
 from .auth import get_current_user
 
-router = APIRouter(prefix="/api/events", tags=["events"])
+router = APIRouter(tags=["events"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("", response_model=PaginatedEventsResponse)
+@router.get("/events", response_model=PaginatedEventsResponse)
 async def list_events(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: Dict[str, Any] = Depends(get_current_user),
 ) -> PaginatedEventsResponse:
-    """List authenticated user events sorted by updated date descending."""
+    """Return the authenticated user's events sorted by updated_at descending with basic pagination."""
     user_id = user["uid"]
     offset_value = (page - 1) * page_size
 
     try:
-        events_data = await event_storage.list_events_for_user(
+        events_data = await firestore_service.get_events_for_user(
             user_id=user_id,
             offset=offset_value,
             limit=page_size
         )
-        total_count = await event_storage.count_events_for_user(user_id=user_id)
+        total_count = await firestore_service.count_events_for_user(user_id=user_id)
     except Exception as error_message:
         logger.error(f"Failed to fetch events for user {user_id}: {error_message}")
         raise HTTPException(
@@ -55,79 +51,31 @@ async def list_events(
     )
 
 
-@router.post("", response_model=Event, status_code=status.HTTP_201_CREATED)
-async def create_event(
-    payload: CreateEventRequest,
-    user: Dict[str, Any] = Depends(get_current_user),
-) -> Event:
-    """Create a new event space."""
-    user_id = user["uid"]
-    current_timestamp = datetime.utcnow()
-    generated_id = f"evt-{uuid.uuid4().hex[:8]}"
-
-    event_metadata_dict = payload.metadata.model_dump() if payload.metadata else {}
-    if payload.event_type and not event_metadata_dict.get("event_type"):
-        event_metadata_dict["event_type"] = payload.event_type
-    if payload.mode and not event_metadata_dict.get("mode"):
-        event_metadata_dict["mode"] = payload.mode
-
-    new_event_dict = {
-        "id": generated_id,
-        "name": payload.name,
-        "description": payload.description,
-        "start_time": payload.start_time,
-        "end_time": payload.end_time,
-        "created_by": user_id,
-        "updated_by": user_id,
-        "status": "active",
-        "metadata": event_metadata_dict,
-        "created_at": current_timestamp,
-        "updated_at": current_timestamp,
-    }
-
-    try:
-        saved_record = await event_storage.save_event(new_event_dict)
-        return Event(**saved_record)
-    except Exception as error_message:
-        logger.error(f"Failed to create event: {error_message}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create event",
-        )
-
-
-@router.get("/{event_id}", response_model=Event)
-async def get_event(
-    event_id: str,
-    user: Dict[str, Any] = Depends(get_current_user),
-) -> Event:
-    """Fetch details for a specific event space."""
-    existing_record = await event_storage.get_event_by_id(event_id)
-    if existing_record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Event '{event_id}' not found",
-        )
-    return Event(**existing_record)
-
-
-@router.patch("/{event_id}", response_model=Event)
-async def update_event(
+@router.patch("/events/{event_id}", response_model=Event)
+async def patch_event(
     event_id: str,
     payload: UpdateEventRequest,
     user: Dict[str, Any] = Depends(get_current_user),
 ) -> Event:
     """Partially update an existing event owned by the authenticated user."""
     user_id = user["uid"]
-    existing_record = await event_storage.get_event_by_id(event_id)
 
-    if existing_record is None:
+    try:
+        existing_event = await firestore_service.get_event_by_id(event_id)
+    except Exception as error_message:
+        logger.error(f"Failed to fetch event {event_id} for patch: {error_message}")
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Event '{event_id}' not found",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load event",
         )
 
-    if existing_record.get("created_by") != user_id and existing_record.get("created_by") != "dev-user":
+    if existing_event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if existing_event.get("created_by") != user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to modify this event",
@@ -140,35 +88,121 @@ async def update_event(
     }
 
     if not update_fields:
-        return Event(**existing_record)
+        return Event(**existing_event)
 
-    update_fields["updated_at"] = datetime.utcnow()
-    update_fields["updated_by"] = user_id
+    try:
+        await firestore_service.update_event(event_id, update_fields)
+        updated_event = await firestore_service.get_event_by_id(event_id)
+    except Exception as error_message:
+        logger.error(f"Failed to update event {event_id}: {error_message}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update event",
+        )
 
-    existing_record.update(update_fields)
-    saved_record = await event_storage.save_event(existing_record)
-    return Event(**saved_record)
+    if updated_event is None:
+        logger.error(f"Event {event_id} was updated but could not be refetched afterwards.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Updated event could not be loaded",
+        )
+
+    return Event(**updated_event)
 
 
-@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_event(
+@router.get("/events/{event_id}", response_model=Event)
+async def get_event(
     event_id: str,
     user: Dict[str, Any] = Depends(get_current_user),
-) -> None:
-    """Delete an event space."""
+) -> Event:
+    """Fetch a single event by ID, ensuring the authenticated user owns it."""
     user_id = user["uid"]
-    existing_record = await event_storage.get_event_by_id(event_id)
-
-    if existing_record is None:
+    
+    try:
+        event_dict = await firestore_service.get_event_by_id(event_id)
+    except Exception as error_message:
+        logger.error(f"Failed to fetch event {event_id}: {error_message}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load event",
+        )
+        
+    if not event_dict:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Event '{event_id}' not found",
+            detail="Event not found",
         )
-
-    if existing_record.get("created_by") != user_id and existing_record.get("created_by") != "dev-user":
+        
+    if event_dict.get("created_by") != user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to delete this event",
+            detail="You do not have permission to view this event",
+        )
+        
+    return Event(**event_dict)
+
+
+@router.get("/events/{event_id}/media")
+async def get_event_media(
+    event_id: str,
+    session_id: str = Query(None),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Fetch media assets associated with an event, optionally filtered by session_id."""
+    user_id = user["uid"]
+    
+    try:
+        event_dict = await firestore_service.get_event_by_id(event_id)
+        if not event_dict or event_dict.get("created_by") != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to view this event's media",
+            )
+            
+        media_items = await firestore_service.get_media_for_event(event_id, session_id)
+        return {"media_assets": media_items}
+    except HTTPException:
+        raise
+    except Exception as error_message:
+        logger.error(f"Failed to fetch media for event {event_id}: {error_message}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load media assets",
         )
 
-    await event_storage.delete_event_by_id(event_id)
+
+@router.get("/events/{event_id}/session")
+async def get_event_session(
+    event_id: str,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Return the session_id associated with an event for the authenticated user."""
+    user_id = user["uid"]
+
+    try:
+        event_dict = await firestore_service.get_event_by_id(event_id)
+        if not event_dict or event_dict.get("created_by") != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to view this event",
+            )
+
+        session_record = await firestore_service.get_session_by_event_id(event_id)
+        if not session_record:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No session found for this event",
+            )
+
+        return {
+            "session_id": session_record["session_id"],
+            "user_id": session_record["user_id"],
+        }
+    except HTTPException:
+        raise
+    except Exception as error_message:
+        logger.error(f"Failed to fetch session for event {event_id}: {error_message}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load session info",
+        )
