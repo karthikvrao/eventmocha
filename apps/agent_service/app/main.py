@@ -1,14 +1,16 @@
 import os
 import logging
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService, VertexAiSessionService
-
 from .config import settings
 from .agent import root_agent
-from .api import health
+from .api.health import router as health_router
+from .api.events import router as events_router
 
+load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -30,8 +32,8 @@ runner = Runner(
 
 app = FastAPI(
     title="EventMocha Agent Service",
-    description="Multi-agent multimodal collaborative event experience service",
-    version="0.1.0",
+    description="Multi-agent multimodal event experience API",
+    version="0.1.0"
 )
 
 app.add_middleware(
@@ -45,8 +47,5 @@ app.add_middleware(
 app.state.runner = runner
 app.state.session_service = session_service
 
-app.include_router(health.router, tags=["Health"])
-
-@app.get("/")
-async def root():
-    return {"message": "Welcome to EventMocha Agent Service ☕🎪", "status": "running"}
+app.include_router(health_router)
+app.include_router(events_router)

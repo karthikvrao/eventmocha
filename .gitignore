@@ -32,3 +32,6 @@ localfiles/
 *.private.json
 *-firebase-sa.json
 docs/private/
+
+# Local storage
+.local_storage/
