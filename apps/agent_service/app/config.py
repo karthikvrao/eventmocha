@@ -1,28 +1,86 @@
 import os
+import sys
+import logging
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import ValidationError, model_validator
+from google.genai import types
 
-env_path = os.path.join(os.path.dirname(__file__), ".env")
+logger = logging.getLogger(__name__)
+
+environment_file_path = os.path.join(os.path.dirname(__file__), ".env")
+
 
 class Settings(BaseSettings):
+    """Central application and cloud configuration settings."""
+    google_cloud_project: str = "eventmocha-dev"
+    google_cloud_location: str = "us-central1"
+    agent_engine_location: str | None = None
+    gcs_bucket_name: str = "eventmocha-media"
+    firebase_project_id: str = "eventmocha-dev"
     agent_app_name: str = "eventmocha"
-    runtime_env: str = "local"  # local | production
+    runtime_env: str = "local"  # "local" | "production"
+    # Vertex AI Agent Engine instance ID — required when RUNTIME_ENV=production
+    # to enable VertexAiSessionService for persistent session storage.
+    # Create one via: vertexai.Client().agent_engines.create()
+    agent_engine_id: str = ""
+    google_application_credentials: str | None = None
     
-    # Models for Phase 2 agents
+    # Model configuration for agents
     model_orchestrator: str = "gemini-3.7-flash"
     model_audio_orchestrator: str = "gemini-3.7-flash"
     model_event_info_gatherer: str = "gemini-3.7-flash"
     model_research_and_planner: str = "gemini-3.7-flash"
-    
-    # Google Cloud
-    google_cloud_project: str = os.getenv("GOOGLE_CLOUD_PROJECT", "eventmocha-dev")
-    google_cloud_location: str = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
-    agent_engine_location: str = os.getenv("AGENT_ENGINE_LOCATION", "us-central1")
-    agent_engine_id: str = os.getenv("AGENT_ENGINE_ID", "")
-    
+
+    @model_validator(mode="after")
+    def set_derived_locations(self) -> "Settings":
+        """Fallback derived locations to default google_cloud_location if unset."""
+        if not self.agent_engine_location:
+            self.agent_engine_location = self.google_cloud_location
+        return self
+
     model_config = SettingsConfigDict(
-        env_file=env_path,
+        env_file=environment_file_path,
         env_file_encoding="utf-8",
+        # Allow extra environment variables not defined here
         extra="ignore"
     )
 
-settings = Settings()
+
+try:
+    settings = Settings()
+except ValidationError as validation_error:
+    print("\n❌ CONFIGURATION ERROR: Missing or invalid environment variables.", file=sys.stderr)
+    for error_detail in validation_error.errors():
+        field_name = ".".join(str(location_step) for location_step in error_detail["loc"])
+        print(f"  - {field_name}: {error_detail['msg']}", file=sys.stderr)
+    print("\nPlease verify your .env file or environment variables.\n", file=sys.stderr)
+    sys.exit(1)
+
+
+def get_thinking_config(model_name: str, level: str = "low") -> types.ThinkingConfig | None:
+    """Returns a ThinkingConfig if the model supports thinking/reasoning, else None."""
+    model_name_lower = model_name.lower()
+    
+    # 1. Models that do not support thinking configs at all
+    if "gemini-1.5" in model_name_lower:
+        return None
+        
+    # 2. Gemini 2.5 series uses thinking_budget
+    if "gemini-2.5" in model_name_lower:
+        budget = 1024
+        if level == "medium":
+            budget = 2048
+        elif level == "high":
+            budget = 4096
+        return types.ThinkingConfig(thinking_budget=budget, include_thoughts=False)
+        
+    # 3. Gemini 3.x series or reasoning models (including preview, models with "thinking" or "pro" in the name)
+    if "gemini-3" in model_name_lower or "thinking" in model_name_lower or "pro" in model_name_lower:
+        return types.ThinkingConfig(thinking_level=level, include_thoughts=False)
+        
+    # Fallback for other models: if it contains "flash" but not 2.5/3.x, and no "thinking",
+    # it probably doesn't support thinking
+    if "flash" in model_name_lower:
+        return None
+        
+    return types.ThinkingConfig(thinking_level=level, include_thoughts=False)
