@@ -26,10 +26,10 @@ class Settings(BaseSettings):
     google_application_credentials: str | None = None
     
     # Model configuration for agents
-    model_orchestrator: str = "gemini-3.7-flash"
-    model_audio_orchestrator: str = "gemini-3.7-flash"
-    model_event_info_gatherer: str = "gemini-3.7-flash"
-    model_research_and_planner: str = "gemini-3.7-flash"
+    model_orchestrator: str = "gemini-3.5-flash-lite"
+    model_audio_orchestrator: str = "gemini-3.5-flash-lite"
+    model_event_info_gatherer: str = "gemini-3.5-flash-lite"
+    model_research_and_planner: str = "gemini-3.5-flash-lite"
 
     @model_validator(mode="after")
     def set_derived_locations(self) -> "Settings":

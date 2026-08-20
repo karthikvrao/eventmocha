@@ -118,7 +118,7 @@ export function useEventSession(eventId: string) {
 
         const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const apiBaseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-        const wsUrl = `${apiBaseUrl?.replace('http', 'ws')}/chat/ws/${eventId}/${sessionInfo.userId}/${sessionInfo.sessionId}?token=${authToken}&timezone=${encodeURIComponent(userTimezone)}`;
+        const wsUrl = `${apiBaseUrl?.replace('http', 'ws')}/api/chat/ws/${eventId}/${sessionInfo.userId}/${sessionInfo.sessionId}?token=${authToken}&timezone=${encodeURIComponent(userTimezone)}`;
         ws = new WebSocket(wsUrl);
         websocketRef.current = ws;
 
