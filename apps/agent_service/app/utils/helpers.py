@@ -1,9 +1,236 @@
 import re
+import io
 import json
+import uuid
+import asyncio
 import logging
+from html import escape as html_escape
+from typing import Optional, List, Dict
+from PIL import Image
+from google.genai import types
+from app.services.storage_service import storage_svc
 from app.services.firestore_service import gs_to_public_url
+from app.utils.constants import (
+    IMAGE_MAX_WIDTH,
+    IMAGE_JPEG_QUALITY,
+    THUMBNAIL_MAX_WIDTH,
+    IMAGE_PLACEHOLDER_PATTERN,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def resize_and_upload_image(
+    image_bytes: bytes,
+    dest_prefix: str,
+    max_width: int = IMAGE_MAX_WIDTH,
+    quality: int = IMAGE_JPEG_QUALITY,
+    filename: Optional[str] = None,
+) -> str:
+    """Resize raw image bytes to max_width, upload to GCS/local storage, and return the URI.
+
+    This is a general-purpose helper used for:
+      - Full-size uploads (max_width=1024, dest_prefix="generated/{session}/")
+      - Thumbnail generation (max_width=200, dest_prefix="thumbnails/{session}/")
+
+    Args:
+        image_bytes: Raw image bytes (JPEG, PNG, etc.).
+        dest_prefix: GCS path prefix — e.g. "generated/{session_id}/".
+        max_width: Maximum width in pixels; aspect ratio is preserved.
+        quality: JPEG compression quality (1–100).
+        filename: Optional filename; auto-generated if omitted.
+
+    Returns:
+        The GCS URI (gs://...) or local:// URI of the uploaded image.
+    """
+    image = Image.open(io.BytesIO(image_bytes))
+
+    # Convert to RGB if needed (handles RGBA, palette modes)
+    if image.mode in ("RGBA", "P"):
+        image = image.convert("RGB")
+
+    # Only downscale — never upscale
+    if image.width > max_width:
+        ratio = max_width / image.width
+        new_size = (max_width, int(image.height * ratio))
+        image = image.resize(new_size, Image.Resampling.LANCZOS)
+
+    out_io = io.BytesIO()
+    image.save(out_io, format="JPEG", quality=quality)
+    resized_bytes = out_io.getvalue()
+
+    if not filename:
+        filename = f"img_{uuid.uuid4().hex[:8]}.jpg"
+
+    dest_path = f"{dest_prefix.rstrip('/')}/{filename}"
+    return storage_svc.upload_bytes(resized_bytes, dest_path, "image/jpeg")
+
+
+def process_image(gs_uri: str) -> types.Part:
+    """Downloads an image from GCS/local, resizes to max width, re-uploads, and returns a Part."""
+    try:
+        image_bytes = storage_svc.download_as_bytes(gs_uri)
+        image = Image.open(io.BytesIO(image_bytes))
+        
+        if image.mode in ("RGBA", "P"):
+            image = image.convert("RGB")
+            
+        if image.width > IMAGE_MAX_WIDTH:
+            ratio = IMAGE_MAX_WIDTH / image.width
+            new_size = (IMAGE_MAX_WIDTH, int(image.height * ratio))
+            image = image.resize(new_size, Image.Resampling.LANCZOS)
+            
+        out_io = io.BytesIO()
+        image.save(out_io, format="JPEG", quality=IMAGE_JPEG_QUALITY)
+        resized_bytes = out_io.getvalue()
+        
+        path_parts = gs_uri.replace("gs://", "").split("/", 1)
+        if len(path_parts) > 1:
+            blob_path = path_parts[1]
+            dest_path = blob_path.replace("originals/", "resized/", 1)
+        else:
+            dest_path = f"resized/image_{int(asyncio.get_event_loop().time())}.jpg"
+            
+        resized_uri = storage_svc.upload_bytes(resized_bytes, dest_path, "image/jpeg")
+        return types.Part.from_uri(file_uri=resized_uri, mime_type="image/jpeg")
+    except Exception as process_err:
+        logger.error(f"Image processing failed for {gs_uri}: {process_err}")
+        # Fallback to the original URI
+        return types.Part.from_uri(file_uri=gs_uri, mime_type="image/jpeg")
+
+
+# ---------------------------------------------------------------------------
+# HTML Parsing & Content Helpers
+# ---------------------------------------------------------------------------
+
+def extract_articles(html: str) -> List[Dict]:
+    """Parse <article data-content-type="..."> blocks from the model's HTML output."""
+    pattern = r'<article\s+([^>]*)>(.*?)</article>'
+    articles = []
+    for match in re.finditer(pattern, html, re.DOTALL):
+        attrs_str, inner_html = match.group(1), match.group(2)
+        # Parse data-* attributes from the opening tag
+        attrs = dict(re.findall(r'data-([\w-]+)="([^"]*)"', attrs_str))
+        articles.append({
+            "content_type": attrs.get("content-type", "unknown"),
+            "subject": attrs.get("subject"),
+            "platform": attrs.get("platform"),
+            "html": inner_html.strip(),
+            "full_match": match.group(0),
+        })
+    return articles
+
+
+def extract_email_drafts(articles: List[Dict]) -> List[Dict]:
+    """Build EmailDraftDetails-compatible dicts from parsed email articles."""
+    drafts = []
+    for article_dict in articles:
+        if article_dict["content_type"] != "email":
+            continue
+
+        subject = article_dict.get("subject")
+        if not subject:
+            h1_match = re.search(r'<h1[^>]*>(.*?)</h1>', article_dict["html"], re.DOTALL)
+            if h1_match:
+                subject = re.sub(r'<[^>]+>', '', h1_match.group(1)).strip()
+
+        if subject:
+            drafts.append({
+                "subject": subject,
+                "body": article_dict["html"],
+                "to": None,
+                "cc": None,
+                "bcc": None,
+                "thread_id": None,
+            })
+    return drafts
+
+
+def replace_gcs_urls_with_public(text: str) -> str:
+    """Find gs:// URLs in markdown/HTML text and replace with public URLs."""
+    # Pattern captures bucket name (group 1) and blob path (group 2),
+    # stopping at whitespace, quotes, angle brackets, or closing brackets.
+    pattern = r"gs://([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/([^\s\)\"\'>\]]+)"
+    
+    def replace_match(match):
+        return gs_to_public_url(match.group(0))
+        
+    return re.sub(pattern, replace_match, text)
+
+
+def build_markdown_summary(articles: List[Dict], fallback_text: str) -> str:
+    """Build a short markdown summary for the chat bubble from parsed articles."""
+    if not articles:
+        return fallback_text
+
+    lines = []
+    for article_dict in articles:
+        content_type = article_dict["content_type"]
+        if content_type == "email":
+            lines.append(f"✉️ **Email invitation** — Subject: *{article_dict.get('subject', 'N/A')}*")
+        elif content_type == "social_post":
+            platform = article_dict.get("platform", "social media")
+            lines.append(f"📱 **{platform.capitalize()} post** created")
+        elif content_type == "poster":
+            lines.append("🎨 **Poster / banner** generated")
+        else:
+            lines.append(f"📄 **{content_type}** content created")
+
+    return "\n".join(lines)
+
+
+def process_placeholders(html: str, media_uris: List[str]) -> tuple[str, List[str]]:
+    """Replaces [IMAGE: label] or [IMAGE] with <img> tags and returns titles.
+    
+    Returns:
+        (processed_html, media_titles)
+    """
+    pattern = IMAGE_PLACEHOLDER_PATTERN
+    media_titles = []
+    
+    def replacer(match):
+        idx = len(media_titles)
+        if idx >= len(media_uris):
+            return match.group(0) # Keep placeholder if we ran out of images
+            
+        label = (match.group(1) or "").strip()
+        media_titles.append(label or None) # Use None for generic [IMAGE]
+        
+        # Escape label and URL to prevent XSS via model-generated content
+        safe_label = html_escape(label or "Event image", quote=True)
+        safe_url = html_escape(media_uris[idx], quote=True)
+        return f'<img src="{safe_url}" alt="{safe_label}" style="width:100%; height:auto; border-radius:12px; margin:1rem 0;">'
+
+    processed_html = re.sub(pattern, replacer, html, flags=re.IGNORECASE)
+    
+    # Pad media_titles if there are more images than placeholders
+    while len(media_titles) < len(media_uris):
+        media_titles.append(None)
+        
+    return processed_html, media_titles
+
+
+def process_placeholders_with_counter(html: str, media_uris: List[str], start_idx: int) -> tuple[str, List[str]]:
+    """Helper to process placeholders for a specific article starting from a specific index."""
+    pattern = IMAGE_PLACEHOLDER_PATTERN
+    media_titles = []
+    local_counter = [start_idx]
+    
+    def replacer(match):
+        idx = local_counter[0]
+        local_counter[0] += 1
+        if idx >= len(media_uris):
+            return "" # Remove placeholder if we ran out of images
+
+        label = (match.group(1) or "").strip()
+        media_titles.append(label or None)
+        
+        safe_url = html_escape(media_uris[idx], quote=True)
+        safe_label = html_escape(label or "Event image", quote=True)
+        return f'<img src="{safe_url}" alt="{safe_label}" style="width:100%; height:auto; border-radius:12px; margin:1rem 0;">'
+
+    processed_html = re.sub(pattern, replacer, html, flags=re.IGNORECASE)
+    return processed_html, media_titles
 
 
 def strip_markdown_fences(text: str) -> str:
@@ -16,60 +243,76 @@ def strip_markdown_fences(text: str) -> str:
 
     Returns the extracted string (which should be valid JSON if the model
     produced well-formed output).
-    
     """
-    cleaned_text = text.strip()
+    text = text.strip()
 
     # 1. Try to find content inside deliberate JSON code blocks
-    json_block_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned_text, re.DOTALL)
+    json_block_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if json_block_match:
         return json_block_match.group(1).strip()
 
     # 2. If no fences, try to find the first { and last } pair (brute force extraction)
-    brute_match = re.search(r"(\{.*\})", cleaned_text, re.DOTALL)
+    brute_match = re.search(r"(\{.*\})", text, re.DOTALL)
     if brute_match:
         return brute_match.group(1).strip()
 
     # 3. Fallback to manual stripping for edge cases or simple responses
-    if cleaned_text.startswith("```"):
-        first_newline = cleaned_text.find("\n")
+    if text.startswith("```"):
+        first_newline = text.find("\n")
         if first_newline != -1:
-            cleaned_text = cleaned_text[first_newline:].strip()
+            text = text[first_newline:].strip()
         else:
-            cleaned_text = cleaned_text[3:].strip()
+            text = text[3:].strip()
 
-    if cleaned_text.endswith("```"):
-        cleaned_text = cleaned_text[:-3].strip()
+    if text.endswith("```"):
+        text = text[:-3].strip()
 
-    return cleaned_text.strip()
-
-
-def replace_gcs_urls_with_public(text: str) -> str:
-    """Find gs:// URLs in text and replace with public https URL."""
-    pattern = r"gs://([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/([^\s\)\"\'>\]]+)"
-    
-    def replace_match(match_obj):
-        return gs_to_public_url(match_obj.group(0))
-        
-    return re.sub(pattern, replace_match, text)
+    return text.strip()
 
 
 def parse_agent_response(raw_text: str) -> dict:
-    """Parse raw agent response text into a payload dict for text mode."""
+    """Parse a raw agent response into a structured payload dict.
+
+    Handles markdown fence stripping, JSON extraction with media_assets
+    and html_content. Returns a dict suitable for merging into a WebSocket
+    response payload:
+    - text: The prose/summary text for the chat bubble.
+    - media_refs: List of media asset dicts (images, videos, etc.).
+    - html_content: Rich HTML for content card rendering (optional).
+
+    Args:
+        raw_text: The raw text from the agent event's content parts.
+
+    Returns:
+        A dict suitable for merging into a WebSocket response payload.
+    """
     result: dict = {"text": raw_text}
 
     try:
         json_text = strip_markdown_fences(raw_text)
         data = json.loads(json_text)
 
-        if isinstance(data, dict) and "data" in data:
-            text_content = data["data"].get("text", str(data["data"]))
-            result["text"] = replace_gcs_urls_with_public(text_content)
-        elif isinstance(data, dict) and "text" in data:
-            result["text"] = replace_gcs_urls_with_public(data["text"])
-        else:
+        if not isinstance(data, dict) or "data" not in data:
+            # Valid JSON but not in expected envelope format — use raw text
             result["text"] = replace_gcs_urls_with_public(raw_text)
+            return result
+
+        # 1. Extract the prose text
+        text_content = data["data"].get("text", str(data["data"]))
+        result["text"] = replace_gcs_urls_with_public(text_content)
+
+        # 2. Extract media references
+        media_refs = data.get("media_assets", [])
+        if media_refs:
+            result["media_refs"] = media_refs
+
+        # 3. Extract HTML content for rich content card rendering
+        html_content = data.get("data", {}).get("html_content")
+        if html_content:
+            result["html_content"] = replace_gcs_urls_with_public(html_content)
+
     except (json.JSONDecodeError, TypeError):
+        # Not valid JSON — treat as plain prose text
         result["text"] = replace_gcs_urls_with_public(raw_text)
 
     return result

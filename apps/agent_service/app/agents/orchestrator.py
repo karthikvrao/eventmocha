@@ -3,7 +3,7 @@
 Responsibilities:
 - Greets users warmly and introduces EventMocha's collaborative capabilities.
 - Evaluates user intent and session state (`event_info`, `user_instructions`).
-- Routes multi-turn discovery requests to EventInfoGatherer or planning to ResearchAndPlanner.
+- Routes multi-turn discovery requests to EventInfoGatherer or content creation to ContentGenerationManager.
 - Uses BuiltInPlanner (thinking_level="low") so it reasons before routing.
 """
 
@@ -12,7 +12,7 @@ from google.adk.planners import BuiltInPlanner
 from google.genai import types
 
 from .event_info_gatherer import event_info_gatherer
-from .research_and_planner import research_and_planner
+from .content_generation_manager import content_generation_manager
 from ..tools.datetime_tool import current_datetime_tool
 from ..config import settings, get_thinking_config
 
@@ -31,13 +31,13 @@ collaborative event workflow.
 ## TOOLS & SUB-AGENTS
 - **get_current_datetime**: Returns current date and local time context.
 - **EventInfoGatherer**: Multi-turn questionnaire agent for capturing event details.
-- **ResearchAndPlanner**: Grounded strategist that researches web trends and creates content plans.
+- **ContentGenerationManager**: Production coordinator that plans and creates content (posters, social posts, emails, videos).
 
 ## DECISION & ROUTING LOGIC
 *(Evaluate in this priority order)*
 
 1. **GREETINGS & GENERAL INQUIRIES**:
-   - Greet warmly, concisely summarize capabilities (planning, poster design, invitations, logistics).
+   - Greet warmly, concisely summarize capabilities (planning, poster design, invitations, videos).
    - Invite the user to share their event idea.
    - Do NOT transfer to any sub-agent for basic greetings.
 
@@ -45,26 +45,25 @@ collaborative event workflow.
    - If the user wants to plan an event and crucial details (Name, Type, Mode, or Start Date/Time) are missing or incomplete in `event_info`, transfer to **EventInfoGatherer**.
    - If the user explicitly wants to update event details ("update date", "venue changed"), transfer to **EventInfoGatherer**.
 
-3. **RESEARCH & CONTENT PLANNING**:
-   - If `event_info` has the minimum required details (or user explicitly asks to research trends / generate a plan), transfer to **ResearchAndPlanner**.
+3. **CONTENT GENERATION**:
+   - If `event_info` has the minimum required details (or user explicitly asks to generate content, posters, posts, or videos), transfer to **ContentGenerationManager**.
 
 ## CONSTRAINTS
 - Be collaborative, concise, and structured.
-- Always preserve user preferences and ensure smooth delegation.
 - Do not generate final content deliverables yourself — route to the appropriate specialist agent.
 """
 
 orchestrator_planner = None
-thinking_config = get_thinking_config(settings.model_orchestrator, "low")
-if thinking_config:
-    orchestrator_planner = BuiltInPlanner(thinking_config=thinking_config)
+thinking_configuration = get_thinking_config(settings.model_orchestrator, "low")
+if thinking_configuration:
+    orchestrator_planner = BuiltInPlanner(thinking_config=thinking_configuration)
 
 orchestrator = LlmAgent(
     name="Orchestrator",
     model=settings.model_orchestrator,
     description="EventMocha's primary orchestrator and collaborative routing agent.",
     instruction=BASE_INSTRUCTION,
-    sub_agents=[event_info_gatherer, research_and_planner],
+    sub_agents=[event_info_gatherer, content_generation_manager],
     tools=[current_datetime_tool],
     planner=orchestrator_planner,
     generate_content_config=types.GenerateContentConfig(

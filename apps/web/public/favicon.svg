@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <defs>
+    <linearGradient id="mochaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff911a" />
+      <stop offset="100%" stop-color="#ff7300" />
+    </linearGradient>
+  </defs>
+  <!-- Background rounded squircle -->
+  <rect x="0" y="0" width="100" height="100" rx="28" fill="url(#mochaGrad)" />
+  
+  <!-- Steam lines -->
+  <path d="M30 38 C28 32, 33 26, 31 20" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" fill="none" opacity="0.9" />
+  <path d="M44 36 C42 29, 47 23, 45 18" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" fill="none" opacity="0.9" />
+  <path d="M58 38 C56 32, 61 26, 59 20" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" fill="none" opacity="0.9" />
+  
+  <!-- Coffee Cup Body -->
+  <path d="M22 46 H66 C66 46, 66 70, 44 70 C22 70, 22 46, 22 46 Z" fill="#ffffff" />
+  
+  <!-- Cup Handle -->
+  <path d="M64 49 C74 49, 78 61, 66 65" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" fill="none" />
+  
+  <!-- Saucer / Bottom Bar -->
+  <rect x="18" y="78" width="52" height="4.5" rx="2.25" fill="#ffffff" opacity="0.9" />
+</svg>
