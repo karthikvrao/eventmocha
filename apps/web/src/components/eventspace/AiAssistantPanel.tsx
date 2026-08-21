@@ -5,7 +5,10 @@ import {
   Send, 
   Sparkles,
   X,
-  Plus
+  Plus,
+  Video,
+  FileText,
+  ImageIcon
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -17,10 +20,19 @@ import {
   TooltipTrigger,
 } from "../ui/tooltip";
 
-interface SelectedContentItem {
+export interface SelectedContentItem {
   id: string;
-  title: string;
-  type?: string;
+  type: string;
+  title?: string;
+  image?: string;
+}
+
+interface LocalAttachment {
+  id: string;
+  name: string;
+  type: 'image' | 'pdf';
+  file: File;
+  preview?: string;
 }
 
 interface AiAssistantPanelProps {
@@ -51,7 +63,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   isThinking = false,
 }) => {
   const [inputMessage, setInputMessage] = useState('');
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+  const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messageContainerRef = useRef<HTMLDivElement>(null);
 
@@ -63,16 +75,75 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [children, isThinking]);
 
   const handleFileChange = (changeEvent: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = Array.from(changeEvent.target.files || []);
-    if (fileList.length === 0) return;
-    setAttachedFiles(previousFiles => [...previousFiles, ...fileList].slice(0, 5));
+    const rawFiles = Array.from(changeEvent.target.files || []);
+    if (rawFiles.length === 0) return;
+
+    if (attachments.length + rawFiles.length > 5) {
+      alert("You can only attach up to 5 items.");
+      return;
+    }
+
+    const updatedAttachments = [...attachments];
+
+    for (const fileItem of rawFiles) {
+      if (fileItem.size > 5 * 1024 * 1024) {
+        alert(`${fileItem.name} is too large. Max size is 5MB.`);
+        continue;
+      }
+
+      const isImage = fileItem.type.startsWith('image/');
+      const isPdf = fileItem.type === 'application/pdf';
+
+      if (!isImage && !isPdf) {
+        alert(`${fileItem.name} is not a supported file type. Only images and PDFs are allowed.`);
+        continue;
+      }
+
+      const isDuplicate = attachments.some(
+        existingAttachment => existingAttachment.name === fileItem.name && existingAttachment.file.size === fileItem.size
+      );
+      if (isDuplicate) {
+        continue;
+      }
+
+      const uniqueId = Math.random().toString(36).substring(2, 9);
+      const newAttachment: LocalAttachment = {
+        id: uniqueId,
+        name: fileItem.name,
+        type: isImage ? 'image' : 'pdf',
+        file: fileItem,
+      };
+
+      if (isImage) {
+        newAttachment.preview = URL.createObjectURL(fileItem);
+      }
+
+      updatedAttachments.push(newAttachment);
+    }
+
+    setAttachments(updatedAttachments);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const removeAttachment = (attachmentId: string) => {
+    setAttachments(previousAttachments => {
+      const remainingAttachments = previousAttachments.filter(item => item.id !== attachmentId);
+      // Revoke object URL to avoid memory leaks
+      const removedAttachment = previousAttachments.find(item => item.id === attachmentId);
+      if (removedAttachment?.preview) {
+        URL.revokeObjectURL(removedAttachment.preview);
+      }
+      return remainingAttachments;
+    });
   };
 
   const handleSend = () => {
-    if (!inputMessage.trim() && attachedFiles.length === 0) return;
-    onSend?.(inputMessage, attachedFiles);
+    if ((!inputMessage.trim() && attachments.length === 0) || !onSend) return;
+    // Extract the raw File objects from attachment state
+    const rawFiles = attachments.map(item => item.file).filter(Boolean) as File[];
+    onSend(inputMessage, rawFiles.length > 0 ? rawFiles : undefined);
     setInputMessage('');
-    setAttachedFiles([]);
+    setAttachments([]);
   };
 
   const handleKeyDown = (keyboardEvent: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -104,7 +175,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <Button 
           variant="secondary" 
           size="icon" 
-          className="absolute -left-3 top-20 h-6 w-6 rounded-full border border-neutral-800 shadow-md z-50 bg-neutral-900 hover:bg-neutral-800 text-neutral-300"
+          className="absolute -left-3 top-20 h-6 w-6 rounded-full border border-neutral-800 shadow-md z-50 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 cursor-pointer"
           onClick={onToggle}
         >
           {isCollapsed ? <ChevronLeft className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -168,35 +239,69 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
             {/* Input Bar */}
             <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/60 space-y-3">
-              {/* Selected Context Chips */}
-              {selectedContent.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                  {selectedContent.map(contentItem => (
-                    <div 
-                      key={contentItem.id}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px] text-neutral-300"
-                    >
-                      <span className="truncate max-w-[120px]">{contentItem.title}</span>
+              {/* Selected Content & Local Attachment Preview Chips */}
+              {(selectedContent.length > 0 || attachments.length > 0) && (
+                <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1">
+                  {/* Selected Gallery Content Chips */}
+                  {selectedContent.map((item) => (
+                    <div key={item.id} className="relative group/thumb">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-700 bg-neutral-900 flex items-center justify-center">
+                            {item.type === 'email' && <FileText className="h-5 w-5 text-neutral-400" />}
+                            {item.type === 'poster' && (
+                              item.image ? (
+                                <img src={item.image} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                <ImageIcon className="h-4 w-4 text-neutral-400" />
+                              )
+                            )}
+                            {item.type === 'video' && (
+                              <div className="relative w-full h-full flex items-center justify-center">
+                                {item.image ? (
+                                  <img src={item.image} alt="" className="absolute inset-0 w-full h-full object-cover opacity-60" />
+                                ) : null}
+                                <Video className="h-4 w-4 text-white drop-shadow-md z-10" />
+                              </div>
+                            )}
+                            {item.type === 'text' && <FileText className="h-5 w-5 text-neutral-400" />}
+                          </div>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="text-[10px] max-w-[200px] break-all">
+                          {item.title || item.type}
+                        </TooltipContent>
+                      </Tooltip>
                       <button 
-                        onClick={() => onRemoveSelected?.(contentItem.id)}
-                        className="hover:text-red-400 transition-colors cursor-pointer"
+                        onClick={() => onRemoveSelected?.(item.id)}
+                        className="absolute -top-1.5 -right-1.5 bg-neutral-950/90 text-white rounded-full p-0.5 border border-white/20 shadow-lg opacity-0 group-hover/thumb:opacity-100 transition-opacity z-10 cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                       </button>
                     </div>
                   ))}
-                </div>
-              )}
 
-              {/* Attachments */}
-              {attachedFiles.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {attachedFiles.map((fileItem, fileIndex) => (
-                    <div key={fileIndex} className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[11px]">
-                      <span className="truncate max-w-[120px]">{fileItem.name}</span>
+                  {/* Local File Attachment Chips */}
+                  {attachments.map((attachmentItem) => (
+                    <div key={attachmentItem.id} className="relative group/thumb">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-700 bg-neutral-900 flex items-center justify-center">
+                            {attachmentItem.type === 'image' && attachmentItem.preview ? (
+                              <img src={attachmentItem.preview} alt="" className="w-full h-full object-cover" />
+                            ) : attachmentItem.type === 'image' ? (
+                              <ImageIcon className="h-4 w-4 text-neutral-400" />
+                            ) : (
+                              <FileText className="h-5 w-5 text-amber-400" />
+                            )}
+                          </div>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="text-[10px] max-w-[200px] break-all">
+                          {attachmentItem.name}
+                        </TooltipContent>
+                      </Tooltip>
                       <button 
-                        onClick={() => setAttachedFiles(previousFiles => previousFiles.filter((_, itemIndex) => itemIndex !== fileIndex))}
-                        className="hover:text-red-400 cursor-pointer"
+                        onClick={() => removeAttachment(attachmentItem.id)}
+                        className="absolute -top-1.5 -right-1.5 bg-neutral-950/90 text-white rounded-full p-0.5 border border-white/20 shadow-lg opacity-0 group-hover/thumb:opacity-100 transition-opacity z-10 cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -226,7 +331,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   <Button 
                     variant="ghost" 
                     size="icon" 
-                    className="h-8 w-8 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-lg"
+                    className="h-8 w-8 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-lg cursor-pointer"
                     onClick={() => fileInputRef.current?.click()}
                     title="Attach Files"
                   >
@@ -234,9 +339,9 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   </Button>
 
                   <Button 
-                    className="h-8 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-lg text-xs gap-1.5"
+                    className="h-8 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-lg text-xs gap-1.5 cursor-pointer"
                     onClick={handleSend}
-                    disabled={!inputMessage.trim() && attachedFiles.length === 0}
+                    disabled={!inputMessage.trim() && attachments.length === 0}
                   >
                     <span>Send</span>
                     <Send className="h-3 w-3" />

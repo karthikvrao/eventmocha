@@ -11,7 +11,7 @@ from ..services import firestore_service
 from .auth import get_current_user
 from ..models.chat import InitChatRequest, InitChatResponse
 from google.genai import types
-from app.utils.helpers import parse_agent_response
+from app.utils.helpers import parse_agent_response, process_image
 from .session_utils import prepare_session_state
 from app.utils.constants import WsMessageType
 
@@ -233,13 +233,14 @@ async def chat_ws(
             try:
                 request_data = json.loads(raw_data)
                 user_msg = {
-                    "text": request_data.get("text", "")
+                    "text": request_data.get("text", ""),
+                    "image_urls": request_data.get("image_urls", [])
                 }
             except json.JSONDecodeError:
-                user_msg = {"text": raw_data}
+                user_msg = {"text": raw_data, "image_urls": []}
             
-            if user_msg["text"].strip():
-                logger.info(f"Queueing user message for session {session_id}: {user_msg['text'][:50]}...")
+            if user_msg["text"].strip() or user_msg["image_urls"]:
+                logger.info(f"Queueing user message for session {session_id}: {user_msg['text'][:50]}... ({len(user_msg['image_urls'])} image(s))")
                 await message_queue.put(user_msg)
             else:
                 logger.info(f"Ignoring empty message for session {session_id}")
@@ -249,7 +250,18 @@ async def chat_ws(
         while True:
             user_msg = await message_queue.get()
             
-            content_parts = [types.Part.from_text(text=user_msg["text"])]
+            content_parts = []
+            if user_msg["text"].strip():
+                content_parts.append(types.Part.from_text(text=user_msg["text"]))
+            
+            # Process all uploaded images into multimodal Parts for the agent
+            for image_url in user_msg.get("image_urls", []):
+                try:
+                    image_part = await asyncio.to_thread(process_image, image_url)
+                    content_parts.append(image_part)
+                    logger.info(f"Processed user image: {image_url}")
+                except Exception as image_err:
+                    logger.error(f"Failed to process user image {image_url}: {image_err}")
             
             run_state_delta = {}
             if pending_state_delta:
