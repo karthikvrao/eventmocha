@@ -12,6 +12,7 @@ IMAGE_MAX_WIDTH = 1024
 IMAGE_JPEG_QUALITY = 85
 
 # Media
+SIGNED_URL_EXPIRATION_MINUTES = 15
 THUMBNAIL_MAX_WIDTH = 200
 
 # WebSocket Message Types (server -> client)

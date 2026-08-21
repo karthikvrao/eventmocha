@@ -29,11 +29,11 @@ async def list_events(
         events_data = await firestore_service.get_events_for_user(
             user_id=user_id,
             offset=offset_value,
-            limit=page_size
+            limit=page_size,
         )
         total_count = await firestore_service.count_events_for_user(user_id=user_id)
-    except Exception as error_message:
-        logger.error(f"Failed to fetch events for user {user_id}: {error_message}")
+    except Exception as fetch_error:
+        logger.error(f"Failed to fetch events for user {user_id}: {fetch_error}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to fetch events",
@@ -62,8 +62,8 @@ async def patch_event(
 
     try:
         existing_event = await firestore_service.get_event_by_id(event_id)
-    except Exception as error_message:
-        logger.error(f"Failed to fetch event {event_id} for patch: {error_message}")
+    except Exception as fetch_error:
+        logger.error(f"Failed to fetch event {event_id} for patch: {fetch_error}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to load event",
@@ -93,8 +93,8 @@ async def patch_event(
     try:
         await firestore_service.update_event(event_id, update_fields)
         updated_event = await firestore_service.get_event_by_id(event_id)
-    except Exception as error_message:
-        logger.error(f"Failed to update event {event_id}: {error_message}")
+    except Exception as update_error:
+        logger.error(f"Failed to update event {event_id}: {update_error}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to update event",
@@ -120,8 +120,8 @@ async def get_event(
     
     try:
         event_dict = await firestore_service.get_event_by_id(event_id)
-    except Exception as error_message:
-        logger.error(f"Failed to fetch event {event_id}: {error_message}")
+    except Exception as fetch_error:
+        logger.error(f"Failed to fetch event {event_id}: {fetch_error}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to load event",
@@ -140,35 +140,6 @@ async def get_event(
         )
         
     return Event(**event_dict)
-
-
-@router.get("/api/events/{event_id}/media")
-async def get_event_media(
-    event_id: str,
-    session_id: str = Query(None),
-    user: Dict[str, Any] = Depends(get_current_user),
-):
-    """Fetch media assets associated with an event, optionally filtered by session_id."""
-    user_id = user["uid"]
-    
-    try:
-        event_dict = await firestore_service.get_event_by_id(event_id)
-        if not event_dict or event_dict.get("created_by") != user_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to view this event's media",
-            )
-            
-        media_items = await firestore_service.get_media_for_event(event_id, session_id)
-        return {"media_assets": media_items}
-    except HTTPException:
-        raise
-    except Exception as error_message:
-        logger.error(f"Failed to fetch media for event {event_id}: {error_message}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to load media assets",
-        )
 
 
 @router.get("/api/events/{event_id}/session")
@@ -200,8 +171,8 @@ async def get_event_session(
         }
     except HTTPException:
         raise
-    except Exception as error_message:
-        logger.error(f"Failed to fetch session for event {event_id}: {error_message}")
+    except Exception as session_error:
+        logger.error(f"Failed to fetch session for event {event_id}: {session_error}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to load session info",
