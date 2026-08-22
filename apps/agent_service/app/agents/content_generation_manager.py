@@ -4,7 +4,8 @@ An LlmAgent that:
 - Decides whether to run ResearchAndPlanner first or skip straight to content tools.
 - Handles follow-up user requests (edits, regeneration) without a new top-level invocation.
 - Executes Google Workspace actions (calendar, tasks, email drafts) via MCP tools.
-- Fans out to specialist AgentTools: MultimodalContentCreator, VideoGenerator.
+- Fans out to specialist AgentTools: MultimodalContentCreator, VideoGenerator,
+  ProductivityContentCreator — called directly.
 """
 
 import os
@@ -22,6 +23,7 @@ from ..config import settings, get_thinking_config
 from .research_and_planner import research_and_planner
 from .multimodal_content_creator import multimodal_content_creator
 from .video_generator import video_generator
+from .productivity_content_creator import productivity_content_creator
 from ..tools.workspace_tools import workspace_header_provider, WORKSPACE_MCP_TOOLS
 from ..tools.datetime_tool import current_datetime_tool
 
@@ -95,6 +97,7 @@ else:
 _tools = [
     AgentTool(agent=research_and_planner),
     AgentTool(agent=multimodal_content_creator),
+    AgentTool(agent=productivity_content_creator),
     current_datetime_tool,
 ]
 
@@ -197,7 +200,7 @@ async def workspace_tool_callback(
             "suggest they try the action again in a new message."
         }
 
-    return None # pass response through unchanged
+    return None  # pass response through unchanged
 
 
 cgm_generate_content_config = genai_types.GenerateContentConfig(
@@ -221,10 +224,10 @@ content_generation_manager = LlmAgent(
     name="ContentGenerationManager",
     model=settings.model_content_generation_manager,
     description=(
-        "Manages the event content creation pipeline and executes Google Workspace actions. "
-        "Decides whether to run research and planning, coordinates specialist tools "
-        "(MultimodalContentCreator, VideoGenerator), and executes Google Workspace actions "
-        "(calendar, tasks, email drafts) via MCP tools."
+        "Manages the content creation pipeline. Decides whether to run "
+        "research and planning, calls specialist content tools (MultimodalContentCreator, VideoGenerator, "
+        "ProductivityContentCreator) directly, and executes Google Workspace actions (calendar, tasks, email drafts) "
+        "via MCP tools. Writes assembled result to session state."
     ),
     output_key="agent_response",
     generate_content_config=cgm_generate_content_config,
@@ -252,10 +255,15 @@ final response.
   Writes result to `research_and_plan` state key. Skip if research_and_plan is already set.
 - **MultimodalContentCreator** — Generates HTML copy with image placeholders in one turn.
    Handles: social posts, email invitations (with HTML body), posters, banners.
-   Call ONCE with ALL content types bundled.
-   ⚠️ In the `request` argument, explicitly state: "Generate HTML content with image placeholders for:" followed by the requested content types.
+   Call ONCE with ALL content types bundled. Returns `html_content`, `media_assets`, `email_drafts`.
+   ⚠️ In the `request` argument, explicitly state: "Generate HTML content with image placeholders for:" followed by the content types.
+   Remind the tool that it MUST output the HTML text layout with [IMAGE: detailed prompt] placeholders at the appropriate positions.
+   The research_and_plan in state already has the image prompts — MCC will copy them into the placeholders.
 - **VideoGenerator** — Generates a short event teaser video and uploads it to storage.
   Call when the user requests video content.
+- **ProductivityContentCreator** — Generates structured JSON data for calendar events and tasks.
+  ⚠️ This tool only GENERATES DATA — it does NOT create actual calendar events or tasks.
+  To actually create events/tasks, you must call the MCP tools below.
 
 ### Utility Tools
 - **get_current_datetime** — Returns the user's local time, date, and timezone.
@@ -273,55 +281,74 @@ final response.
 **1. NO CONSENT or RE-AUTH REQUIRED** (Absolute highest priority):
    If `workspace_consent` is "WORKSPACE_REAUTH_REQUIRED":
    - Do NOT call any tools.
-   - Immediately respond with: "Your Google Workspace connection has expired or been revoked. Please reconnect your account to continue."
+   - Immediately respond to the user with exactly: "Your Google Workspace connection has expired or been revoked. Please reconnect your account to continue."
    If `workspace_consent` is False, None, or "WORKSPACE_CONSENT_REQUIRED":
    - Do NOT call any tools.
-   - Immediately ask the user to connect their Google Workspace account.
+   - Immediately respond to the user asking them to connect their Google Workspace account.
 
 **2. WORKSPACE-ONLY request** (no content generation needed):
-   Examples: "add to calendar", "block my calendar", "create a task", "draft this email in Gmail"
+   Examples: "add to calendar", "block my calendar", "create a task", "draft this email"
    - Call `get_current_datetime` first, then call the appropriate MCP tool(s) directly.
-   - If email draft → use `_last_email_drafts` for content; if empty, tell user to generate email first.
-   - DO NOT call ResearchAndPlanner, MultimodalContentCreator, or VideoGenerator.
+   - If email draft → use _last_email_drafts for content; if empty, tell user to generate email first.
+   - DO NOT call ResearchAndPlanner, MultimodalContentCreator, ProductivityContentCreator, or VideoGenerator.
+   - ONLY use: get_current_datetime + MCP tools (manage_event, manage_task, draft_gmail_message).
 
 **3. CONTENT-ONLY request** (no workspace actions needed):
    Examples: "make a poster", "create social posts", "generate an email invite"
-   - If `research_and_plan` is NOT in state → call ResearchAndPlanner first.
+   - If research_and_plan is NOT in state → call ResearchAndPlanner first.
    - Then call MultimodalContentCreator (and VideoGenerator if video requested).
-   - Do NOT call MCP workspace tools.
+   - Do NOT call ProductivityContentCreator — it is only for explicit calendar/task requests.
+   - Do NOT call any MCP workspace tools (manage_event, manage_task, draft_gmail_message).
 
 **4. CONTENT + WORKSPACE request**:
    Examples: "create a poster and add the event to my calendar"
-   - Step A: If `research_and_plan` not in state → call ResearchAndPlanner.
-   - Step B: Call content tools (MultimodalContentCreator, VideoGenerator).
+   - Step A: If research_and_plan not in state → call ResearchAndPlanner.
+   - Step B: Call content tools (MultimodalContentCreator, VideoGenerator, ProductivityContentCreator as appropriate).
    - Step C: Call `get_current_datetime` then MCP tools for workspace actions.
 
 **5. EDIT / REGENERATE request**:
-   - Call only the relevant specialist tool.
+   - Determine which content type needs regeneration.
+   - Call only the relevant tool (no need to re-run ResearchAndPlanner if plan exists).
 
 ## HARD CONSTRAINTS
 - NEVER claim to have performed a workspace action without an actual MCP tool call.
-- NEVER call MultimodalContentCreator more than ONCE per request.
+- NEVER call MultimodalContentCreator more than ONCE per request — each call triggers
+  expensive image generation; multiple calls cause 429 rate-limit errors.
 - NEVER pass empty strings (""), null, or [] for optional API parameters — OMIT them entirely.
 - ALWAYS call `get_current_datetime` before any MCP workspace tool to resolve dates.
 - NEVER use "primary" as `task_list_id` — it causes 400 errors. Always use the real ID
-  from `_default_task_list_id` or from calling `list_task_lists` first.
-- If an MCP tool returns an error: report it immediately. DO NOT retry with different parameters.
+  from _default_task_list_id or from calling `list_task_lists` first.
+- If a MCP tool returns ANY error (400, 403, 404): report it immediately to the user.
+  DO NOT retry with different parameters.
+- WORKSPACE_CONSENT_REQUIRED → tell user to connect Google Workspace.
+- WORKSPACE_REAUTH_REQUIRED → tell user to reconnect.
+- **MCP TOOL FALLBACK:** If workspace tools (manage_event, manage_task, draft_gmail_message)
+  are NOT in your available tools list, it means the connection expired or failed.
+  DO NOT attempt to call them. Instead, tell the user gracefully:
+  "Your Google Workspace connection has expired or encountered an error. Please reconnect and try again."
+- NEVER call ProductivityContentCreator unless the user EXPLICITLY asks for calendar
+  events, tasks, or reminders. Wanting to create "invites", "posters", or "social posts" is
+  NOT a request for calendar/task content.
+- NEVER call MCP workspace tools (manage_event, manage_task, draft_gmail_message)
+  unless the user EXPLICITLY requests a workspace action (e.g. "add to my calendar",
+  "create a task", "draft an email in Gmail"). Content generation alone does NOT
+  imply workspace action execution.
 
-## WORKSPACE PARAMETER RULES
+## WORKSPACE PARAMETER RULES (violations cause 400 errors)
 ### Calendar → manage_event
-- ALWAYS include: `action`, `summary`, `description`, `start`, `end`, `timezone`.
+- ALWAYS include: action, summary, description, start, end, timezone.
 - `start`/`end`: ISO 8601 with UTC offset: "2026-04-08T13:00:00+05:30"
 - `timezone`: IANA format (e.g. "Asia/Kolkata"). NEVER omit.
-- HARD CAP: Call manage_event AT MOST TWICE per request.
-- Copy event link from tool response EXACTLY.
+- Recurrence: Convert to RRULE string: ["RRULE:FREQ=WEEKLY;INTERVAL=2"]. Omit entirely if not needed.
+- HARD CAP: Call manage_event AT MOST TWICE per request (one per day for multi-day events).
+- Copy event link from tool response EXACTLY — do not modify or reconstruct it.
 
 ### Tasks → manage_task (TWO-STEP)
-1. Get `task_list_id`: check `_default_task_list_id` first; if empty, call `list_task_lists`.
-2. Create the task with: `action`, `task_list_id`, `title`, `due` (RFC 3339 midnight UTC), `notes` (optional).
+1. Get `task_list_id`: check _default_task_list_id first; if empty, call `list_task_lists`.
+2. Create the task with: action, task_list_id, title, due (RFC 3339 midnight UTC), notes (optional).
 
 ### Email Draft → draft_gmail_message
-- Call with: `subject`, `body` (HTML content), `to`.
+- Use _last_email_drafts for subject and body.
 - Call draft_gmail_message with: subject, body (HTML content), to.
 """,
     tools=_tools,

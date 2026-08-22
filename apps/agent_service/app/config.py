@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     model_research_and_planner: str = "gemini-3.5-flash-lite"
     model_content_generation_manager: str = "gemini-3.5-flash-lite"
     model_multimodal_content_creator: str = "gemini-3.5-flash-lite"
+    model_productivity_content_creator: str = "gemini-3.5-flash-lite"
     model_video_generator: str = "gemini-3.5-flash-lite"
     model_image_generation: str = "gemini-3.1-flash-lite-image"
 
