@@ -44,10 +44,10 @@ def get_oauth_client_secret() -> str:
 def get_redirect_uri() -> str:
     """Returns the OAuth redirect URI.
 
-    Local dev:   http://localhost:8000/auth/workspace/callback
-    Production:  https://<cloud-run-url>/auth/workspace/callback
+    Local dev:   http://localhost:8000/api/auth/workspace/callback
+    Production:  https://<cloud-run-url>/api/auth/workspace/callback
     """
     return os.environ.get(
         "WORKSPACE_REDIRECT_URI",
-        "http://localhost:8000/auth/workspace/callback",
+        "http://localhost:8000/api/auth/workspace/callback",
     )

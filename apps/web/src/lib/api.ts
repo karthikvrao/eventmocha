@@ -74,3 +74,26 @@ export async function apiPost<T = unknown>(
     body: JSON.stringify(requestPayload),
   });
 }
+
+/**
+ * Gets the Google Workspace connection status for the current user.
+ */
+export async function getWorkspaceStatus(): Promise<{ hasConsent: boolean }> {
+  return apiFetch<{ hasConsent: boolean }>('/api/user/workspace-status');
+}
+
+/**
+ * Builds the URL to initiate the Workspace OAuth flow.
+ * Since this is used in window.open(), we return the full URL with the token.
+ */
+export async function getWorkspaceAuthUrl(): Promise<string> {
+  const token = await getAuthToken();
+  return `${API_BASE_URL}/api/auth/workspace/initiate?token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Revokes Google Workspace access for the current user.
+ */
+export async function revokeWorkspaceConsent(): Promise<{ status: string }> {
+  return apiPost<{ status: string }>('/api/auth/workspace/revoke', {});
+}

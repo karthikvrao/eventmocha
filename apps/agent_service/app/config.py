@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     agent_engine_id: str = ""
     google_application_credentials: str | None = None
     
+    # OAuth environment configuration for Google Workspace
+    oauthlib_relax_token_scope: str = "1"
+    oauthlib_insecure_transport: str | None = None
+
     # Model configuration for agents
     model_orchestrator: str = "gemini-3.5-flash-lite"
     model_audio_orchestrator: str = "gemini-3.5-flash-lite"
@@ -38,10 +42,18 @@ class Settings(BaseSettings):
     model_image_generation: str = "gemini-3.1-flash-lite-image"
 
     @model_validator(mode="after")
-    def set_derived_locations(self) -> "Settings":
-        """Fallback derived locations to default google_cloud_location if unset."""
+    def configure_environment(self) -> "Settings":
+        """Fallback derived locations and export third-party library environment variables."""
         if not self.agent_engine_location:
             self.agent_engine_location = self.google_cloud_location
+
+        # Sync OAuth library flags to os.environ for oauthlib internals
+        os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = self.oauthlib_relax_token_scope
+        if self.oauthlib_insecure_transport is not None:
+            os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = self.oauthlib_insecure_transport
+        elif self.runtime_env == "local":
+            os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+
         return self
 
     model_config = SettingsConfigDict(

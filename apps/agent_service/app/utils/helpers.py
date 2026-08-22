@@ -286,6 +286,8 @@ def parse_agent_response(raw_text: str) -> dict:
     Returns:
         A dict suitable for merging into a WebSocket response payload.
     """
+    from app.utils.constants import WORKSPACE_ACTION_LABELS
+
     result: dict = {"text": raw_text}
 
     try:
@@ -310,6 +312,33 @@ def parse_agent_response(raw_text: str) -> dict:
         html_content = data.get("data", {}).get("html_content")
         if html_content:
             result["html_content"] = replace_gcs_urls_with_public(html_content)
+
+        # 4. Map workspace action results to the frontend schema
+        #    Backend: message, error_message, action_type, status, link
+        #    Frontend: message, action, error_code, action_type, status, link
+        workspace_results = data.get("workspace_results", [])
+        if workspace_results:
+            mapped_results = []
+            for item in workspace_results:
+                action_type = item.get("action_type", "action")
+                status = item.get("status", "error")
+                message = item.get("message")
+                if not message:
+                    if status == "success":
+                        label = WORKSPACE_ACTION_LABELS.get(action_type, action_type)
+                        message = f"{label} created"
+                    else:
+                        message = item.get("error_message") or f"Failed to execute {action_type}"
+
+                mapped_results.append({
+                    "action_type": action_type,
+                    "action": action_type,  # alias for frontend retry logic
+                    "status": status,
+                    "message": message,
+                    "link": item.get("link"),
+                    "error_code": item.get("error_message") if status == "error" else None,
+                })
+            result["workspace_results"] = mapped_results
 
     except (json.JSONDecodeError, TypeError):
         # Not valid JSON — treat as plain prose text

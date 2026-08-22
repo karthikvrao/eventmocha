@@ -12,7 +12,7 @@ from .auth import get_current_user
 from ..models.chat import InitChatRequest, InitChatResponse
 from google.genai import types
 from app.utils.helpers import parse_agent_response, process_image
-from .session_utils import prepare_session_state
+from .session_utils import prepare_session_state, maybe_refresh_workspace_token
 from app.utils.constants import WsMessageType
 
 logger = logging.getLogger(__name__)
@@ -263,10 +263,25 @@ async def chat_ws(
                 except Exception as image_err:
                     logger.error(f"Failed to process user image {image_url}: {image_err}")
             
+            # ── Smart token refresh ──────────────────────────────────────
+            # Check if the workspace token is about to expire (within 10 min)
+            # and proactively re-mint. This avoids minting on every message
+            # while still preventing 401s on long-lived WebSocket sessions.
+            try:
+                refresh_delta = await maybe_refresh_workspace_token(existing_session, user_id)
+                if refresh_delta:
+                    pending_state_delta.update(refresh_delta)
+            except Exception as refresh_err:
+                logger.warning(f"Failed to check workspace token refresh: {refresh_err}")
+
+            # Combine any pending state delta with the refresh delta
             run_state_delta = {}
             if pending_state_delta:
                 run_state_delta.update(pending_state_delta)
             
+            # Pass the user's message to the ADK runner.
+            # The workspace access token, user_id, and consent will be applied
+            # via state_delta parameter of run_async.
             logger.info(f"Running agent for user={user_id}, session={session_id}")
 
             # Capture state before run to detect changes (e.g. via EventInfoGatherer)

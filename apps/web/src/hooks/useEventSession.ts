@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { getAuth } from 'firebase/auth';
 import { useChatHistory, useEventMedia, eventKeys } from './useEvents';
 import type { WsAgentMessage, ChatMessage, ContentCard, MediaRef } from '../types/chat';
@@ -31,14 +31,17 @@ export function useEventSession(eventId: string) {
         role: 'agent',
         text: agentPayload.text,
         mediaRefs: agentPayload.media_refs || [],
-        timestamp: formatTime()
+        workspaceResults: agentPayload.workspace_results || [],
+        timestamp: formatTime(),
       };
       
       setMessages(previousMessages => {
         const lastMessage = previousMessages[previousMessages.length - 1];
         if (lastMessage && lastMessage.role === 'agent' && lastMessage.text === newAgentMessage.text) {
           const noExtraData = (!newAgentMessage.mediaRefs || newAgentMessage.mediaRefs.length === 0) &&
-                              (!lastMessage.mediaRefs || lastMessage.mediaRefs.length === 0);
+                              (!newAgentMessage.workspaceResults || newAgentMessage.workspaceResults.length === 0) &&
+                              (!lastMessage.mediaRefs || lastMessage.mediaRefs.length === 0) &&
+                              (!lastMessage.workspaceResults || lastMessage.workspaceResults.length === 0);
           if (noExtraData) {
             console.log("[useEventSession] Skipping duplicate agent message:", newAgentMessage.text);
             return previousMessages;
@@ -318,12 +321,18 @@ export function useEventSession(eventId: string) {
     websocketRef.current?.send(JSON.stringify(payload));
   };
 
+  const handleRetryAction = useCallback((action: string) => {
+    const formattedAction = action.replace(/_/g, ' ');
+    handleSendMessage(`Please retry: ${formattedAction}`);
+  }, [handleSendMessage]);
+
   return {
     messages,
     contentCards,
     isChatConnected,
     isAgentThinking,
     handleSendMessage,
+    handleRetryAction,
     sessionInfo,
     setMessages,
     setContentCards,

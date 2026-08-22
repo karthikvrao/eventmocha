@@ -14,6 +14,7 @@ import { MediaViewerModal } from '../components/modals/MediaViewerModal';
 import type { MediaItem } from '../components/modals/MediaViewerModal';
 import { useEvent, useCreateEvent } from '../hooks/useEvents';
 import { useEventSession } from '../hooks/useEventSession';
+import { WorkspaceConnectionBanner } from '../components/WorkspaceConnectionBanner';
 
 export default function EventSpacePage() {
   const { id } = useParams<{ id: string }>();
@@ -44,6 +45,7 @@ export default function EventSpacePage() {
     isChatConnected,
     isAgentThinking,
     handleSendMessage,
+    handleRetryAction,
     isLoading: isSessionLoading,
   } = useEventSession(id || '');
 
@@ -297,6 +299,9 @@ export default function EventSpacePage() {
     <div className="flex flex-col h-screen overflow-hidden bg-background text-foreground font-geist">
       {/* Navbar */}
       <Navbar eventName={activeEventName} />
+      
+      {/* Workspace Connection Prompt Banner */}
+      <WorkspaceConnectionBanner />
 
       <div className="flex flex-1 overflow-hidden relative">
         {/* Left Sidebar */}
@@ -416,7 +421,9 @@ export default function EventSpacePage() {
                 text={chatMessage.text}
                 mediaRefs={chatMessage.mediaRefs}
                 timestamp={chatMessage.timestamp}
+                workspaceResults={chatMessage.workspaceResults}
                 onMediaClick={handleMediaClick}
+                onRetryAction={handleRetryAction}
               />
             ))}
             {!isChatConnected && messages.length === 0 && (

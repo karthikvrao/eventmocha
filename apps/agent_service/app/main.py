@@ -13,6 +13,7 @@ from .api.auth import router as auth_router
 from .api.chat import router as chat_router
 from .api.events import router as events_router
 from .api.media import router as media_router
+from .api.workspace_auth import router as workspace_auth_router
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -64,6 +65,7 @@ app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(events_router)
 app.include_router(media_router)
+app.include_router(workspace_auth_router)
 
 if settings.runtime_env == "local":
     from fastapi.staticfiles import StaticFiles

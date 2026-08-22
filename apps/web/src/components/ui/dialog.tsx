@@ -42,6 +42,10 @@ export function DialogDescription({ className, children }: { className?: string;
   return <p className={cn("text-xs text-neutral-400 leading-relaxed", className)}>{children}</p>
 }
 
+export function DialogFooter({ className, children }: { className?: string; children: React.ReactNode }) {
+  return <div className={cn("flex items-center justify-end gap-2", className)}>{children}</div>
+}
+
 export function DialogClose({ children, onClick }: { children: React.ReactNode; onClick?: () => void; render?: React.ReactNode }) {
   return (
     <button type="button" onClick={onClick} className="cursor-pointer">
