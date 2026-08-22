@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     model_event_info_gatherer: str = "gemini-3.5-flash-lite"
     model_research_and_planner: str = "gemini-3.5-flash-lite"
     model_content_generation_manager: str = "gemini-3.5-flash-lite"
+    model_response_formatter: str = "gemini-3.5-flash-lite"
     model_multimodal_content_creator: str = "gemini-3.5-flash-lite"
     model_productivity_content_creator: str = "gemini-3.5-flash-lite"
     model_video_generator: str = "gemini-3.5-flash-lite"

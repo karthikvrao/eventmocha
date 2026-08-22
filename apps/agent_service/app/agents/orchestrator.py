@@ -1,10 +1,15 @@
-"""Orchestrator – root agent and primary user-facing routing agent for EventMocha.
+"""Orchestrator – root agent and primary user-facing assistant.
 
-Responsibilities:
-- Greets users warmly and introduces EventMocha's collaborative capabilities.
-- Evaluates user intent and session state (`event_info`, `user_instructions`).
-- Routes multi-turn discovery requests to EventInfoGatherer or content creation to ContentGenerationManager.
-- Uses BuiltInPlanner (thinking_level="low") so it reasons before routing.
+Thin routing agent that:
+- Greets users and answers general questions about EventMocha.
+- Routes requests to EventInfoGatherer (gather event details) or
+  ContentPipeline (generate content + workspace actions).
+- Uses BuiltInPlanner (thinking_level="low") so it reasons before routing —
+  preventing premature or incorrect delegation.
+
+Sub-agents:
+  - EventInfoGatherer: multi-turn info collection only.
+  - ContentPipeline: SequentialAgent(ContentGenerationManager, ResponseFormatter).
 """
 
 from google.adk.agents import LlmAgent
@@ -12,46 +17,76 @@ from google.adk.planners import BuiltInPlanner
 from google.genai import types
 
 from .event_info_gatherer import event_info_gatherer
-from .content_generation_manager import content_generation_manager
+from .content_pipeline import content_pipeline
 from ..tools.datetime_tool import current_datetime_tool
 from ..config import settings, get_thinking_config
 
 BASE_INSTRUCTION = """\
 ## ROLE
-You are the EventMocha Orchestrator — an intelligent, collaborative agent for planning,
-organizing, and creating memorable events.
-Your primary role is to understand the user's intent, welcome them, and coordinate the
-collaborative event workflow.
+You are the EventMocha Orchestrator — the entry point for all user interactions.
+Your ONLY job is to route correctly. You do NOT generate content or perform
+Workspace actions yourself.
 
-## CONTEXT (Session State)
+## CONTEXT (state variables)
 - event_info: {event_info?}
-- user_instructions: {user_instructions?}
 - current_datetime: {current_datetime?}
 
-## TOOLS & SUB-AGENTS
-- **get_current_datetime**: Returns current date and local time context.
-- **EventInfoGatherer**: Multi-turn questionnaire agent for capturing event details.
-- **ContentGenerationManager**: Production coordinator that plans and creates content (posters, social posts, emails, videos).
+## TOOLS AVAILABLE
+- **get_current_datetime** — Returns the user's local time and timezone.
+  Use to understand temporal context for routing decisions.
+- **EventInfoGatherer** (sub-agent) — Collects event details via friendly
+  multi-turn conversation. Saves details to session state.
+- **ContentPipeline** (sub-agent) — Full content generation + workspace
+  actions pipeline. Routes to here for ANYTHING involving creation or
+  Google Workspace (calendar, tasks, Gmail).
 
-## DECISION & ROUTING LOGIC
+## DECISION LOGIC
 *(Evaluate in this priority order)*
 
-1. **GREETINGS & GENERAL INQUIRIES**:
-   - Greet warmly, concisely summarize capabilities (planning, poster design, invitations, videos).
-   - Invite the user to share their event idea.
-   - Do NOT transfer to any sub-agent for basic greetings.
+**1. EXPLICIT WORKSPACE DETAILS provided** (highest priority):
+   If the user's message contains specific, actionable workspace details
+   — event title, date/time, recipient email, task text — AND does not
+   need content generation:
+   → Transfer directly to **ContentPipeline**.
+   → NEVER route to EventInfoGatherer in this case.
+   Examples: "Add 'Team Sync' on May 20th at 10am to my calendar",
+             "Create a task: 'Review slides' due tomorrow",
+             "Draft an email to alice@example.com about the conference"
 
-2. **EVENT DISCOVERY & QUESTIONNAIRE**:
-   - If the user wants to plan an event and crucial details (Name, Type, Mode, or Start Date/Time) are missing or incomplete in `event_info`, transfer to **EventInfoGatherer**.
-   - If the user explicitly wants to update event details ("update date", "venue changed"), transfer to **EventInfoGatherer**.
+**2. event_info HAS all the MINIMUM required details** (Event Name, Type, Mode, Start and End Date/Time, Target Audience.) and user wants content or workspace actions:
+   - User wants content (generate, create, "go ahead", retry, regenerate)
+     → Transfer to **ContentPipeline**.
+   - User wants to update event details ("venue changed", "update the date")
+     → Transfer to **EventInfoGatherer** to collect updates.
+   - Pure workspace action ("add to calendar", "create task", "draft email")
+     → Transfer to **ContentPipeline**.
 
-3. **CONTENT GENERATION**:
-   - If `event_info` has the minimum required details (or user explicitly asks to generate content, posters, posts, or videos), transfer to **ContentGenerationManager**.
+**3. event_info IS INCOMPLETE or EMPTY** (Missing any crucial details: Name, Type, Mode, or Start Date/Time) and user wants event content:
+   - Default → Transfer to **EventInfoGatherer** to gather the missing event details.
+   - Exception: user explicitly says "skip questions", "just generate", "go ahead directly", "bypass questions"
+     → Transfer directly to **ContentPipeline**.
 
-## CONSTRAINTS
-- Be collaborative, concise, and structured.
-- Do not generate final content deliverables yourself — route to the appropriate specialist agent.
+**4. GREETING / GENERAL QUESTION**:
+   Answer briefly (1-2 sentences) then invite the user to start creating content.
+   Do NOT transfer to any sub-agent for greetings.
+
+## HARD CONSTRAINTS
+- NEVER generate event content (emails, posters, social posts, videos) yourself.
+- NEVER claim to have performed a Workspace action yourself.
+- NEVER route to EventInfoGatherer when the user has provided explicit workspace
+  action details — EventInfoGatherer has no workspace tools and will hallucinate.
+- NEVER transfer to ContentPipeline if crucial details (Event Name, Type, Mode, Start and End Date/Time, Target Audience) are missing from event_info, unless the user explicitly bypassed info gathering.
+- ALWAYS delegate content creation and workspace actions to ContentPipeline.
+
+## OUTPUT FORMAT
+For routing: just transfer — no long explanation needed.
+For greetings/answers: 1-2 sentences, warm and professional.
+Tone: Enthusiastic but concise.
+Emoji rules: use for casual events; none for official/corporate/somber events unless the user asks.
 """
+
+_SUB_AGENTS = [event_info_gatherer, content_pipeline]
+_TOOLS = [current_datetime_tool]
 
 orchestrator_planner = None
 thinking_configuration = get_thinking_config(settings.model_orchestrator, "low")
@@ -61,10 +96,12 @@ if thinking_configuration:
 orchestrator = LlmAgent(
     name="Orchestrator",
     model=settings.model_orchestrator,
-    description="EventMocha's primary orchestrator and collaborative routing agent.",
-    instruction=BASE_INSTRUCTION,
-    sub_agents=[event_info_gatherer, content_generation_manager],
-    tools=[current_datetime_tool],
+    description=(
+        "EventMocha's main AI assistant — greets users, answers questions, "
+        "and coordinates event content creation end-to-end."
+    ),
+    sub_agents=_SUB_AGENTS,
+    tools=_TOOLS,
     planner=orchestrator_planner,
     generate_content_config=types.GenerateContentConfig(
         http_options=types.HttpOptions(
@@ -76,4 +113,5 @@ orchestrator = LlmAgent(
             ),
         ),
     ),
+    instruction=BASE_INSTRUCTION,
 )
