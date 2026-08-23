@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { getAuth } from 'firebase/auth';
 import { useChatHistory, useEventMedia, eventKeys } from './useEvents';
-import type { WsAgentMessage, ChatMessage, ContentCard, MediaRef } from '../types/chat';
-import { ASSET_TYPES } from '../types/chat';
+import { ASSET_TYPES, type WsAgentMessage, type ChatMessage, type ContentCard, type MediaRef } from '../types/chat';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAudioStream } from './useAudioStream';
 import { formatTime } from '../lib/utils';
@@ -18,7 +17,7 @@ export function useEventSession(eventId: string) {
   
   const websocketRef = useRef<WebSocket | null>(null);
 
-  // Reset messages and cards when session changes
+  // Reset messages and cards when session changes (e.g. event changes)
   useEffect(() => {
     setMessages([]);
     setContentCards([]);
@@ -115,7 +114,7 @@ export function useEventSession(eventId: string) {
           }
         }
       } else if (speechRole === 'agent') {
-        accumulatedUserTranscriptRef.current = '';  // Agent speaks, clear user transcript
+        accumulatedUserTranscriptRef.current = ''; // Agent speaks, clear user transcript
         // Always accumulate incoming text into the ref so the transcript grows
         accumulatedAgentTranscriptRef.current += incomingText;
         // Show the growing transcript as a single live bubble
@@ -146,7 +145,7 @@ export function useEventSession(eventId: string) {
     },
     onError: (errorMessage) => {
       setIsAgentThinking(false);
-      console.error("[useEventSession] Audio error:", errorMessage);
+      alert(errorMessage);
     },
   });
 
@@ -186,10 +185,11 @@ export function useEventSession(eventId: string) {
         }
         const sessionRecord = await response.json();
         if (!isCancelled) {
+          console.log("[useEventSession] Session info fetched successfully:", sessionRecord);
           setSessionInfo({ userId: currentUser.uid, sessionId: sessionRecord.session_id });
         }
       } catch (errorDetail) {
-        console.error('Error fetching session info:', errorDetail);
+        console.error('[useEventSession] Error fetching session info:', errorDetail);
       } finally {
         if (!isCancelled) {
           setIsFetchingSession(false);
@@ -209,10 +209,13 @@ export function useEventSession(eventId: string) {
 
   useEffect(() => {
     if (historyData?.messages && Array.isArray(historyData.messages)) {
+      // Input is usually chronological from backend, so we append
+      // If backend history is reversed, we'd .reverse() it here
       const formattedHistory: ChatMessage[] = historyData.messages.map((historyItem: any) => ({
         role: historyItem.role === 'assistant' ? 'agent' : historyItem.role,
         text: historyItem.text,
         mediaRefs: historyItem.media_refs || [],
+        workspaceResults: historyItem.workspace_results || [],
         timestamp: formatTime(historyItem.timestamp ? historyItem.timestamp : Date.now()),
       }));
       setMessages(formattedHistory);
@@ -231,7 +234,7 @@ export function useEventSession(eventId: string) {
 
   // 3. WebSocket Connection for interactive text mode
   useEffect(() => {
-    if (!sessionInfo || !eventId) return;
+    if (!sessionInfo || !eventId || audioStream.isActive) return;
 
     let ws: WebSocket;
     let reconnectTimeout: ReturnType<typeof setTimeout>;
@@ -308,24 +311,18 @@ export function useEventSession(eventId: string) {
         ws.close();
       }
     };
-  }, [sessionInfo, eventId, handleAgentResponse, queryClient]);
+  }, [sessionInfo, eventId, audioStream.isActive, handleAgentResponse, queryClient]);
 
   const handleSendMessage = async (messageText: string, attachedFiles?: File[]) => {
-    // If audio mode is active, prefer sending text messages through audio stream queue
-    if (audioStream.isActive) {
-      const userMessage: ChatMessage = {
-        role: 'user',
-        text: messageText,
-        timestamp: formatTime(),
-      };
-      setMessages(previousMessages => [...previousMessages, userMessage]);
-      setIsAgentThinking(true);
-      audioStream.sendTextMessage(messageText);
-      return;
-    }
+    const isTextWsOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
+    const isAudioActive = audioStream.isActive;
 
-    const isSocketOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
-    if ((!messageText.trim() && (!attachedFiles || attachedFiles.length === 0)) || !isSocketOpen) return;
+    if ((!messageText.trim() && (!attachedFiles || attachedFiles.length === 0)) || (!isTextWsOpen && !isAudioActive)) return;
+
+    // Reset transcript accumulators when sending a new message
+    accumulatedUserTranscriptRef.current = '';
+    accumulatedAgentTranscriptRef.current = '';
+    setAudioTranscript(null);
 
     // Build local preview media refs for immediate rendering in user message bubble
     const localPreviews: MediaRef[] = (attachedFiles || [])
@@ -411,23 +408,49 @@ export function useEventSession(eventId: string) {
       }
     }
 
-    const payload: Record<string, unknown> = { text: messageText };
-    if (uploadedImageUrls.length > 0) {
-      payload.image_urls = uploadedImageUrls;
+    // Send the message (with optional image URIs) over the active WebSocket
+    if (isAudioActive) {
+      audioStream.sendTextMessage(messageText, uploadedImageUrls);
+    } else if (websocketRef.current) {
+      const payload: Record<string, unknown> = { text: messageText };
+      if (uploadedImageUrls.length > 0) {
+        payload.image_urls = uploadedImageUrls;
+      }
+      websocketRef.current.send(JSON.stringify(payload));
     }
-
-    websocketRef.current?.send(JSON.stringify(payload));
   };
 
+  /**
+   * Retries a failed Workspace action by sending a directed instruction to the agent.
+   */
   const handleRetryAction = useCallback((action: string) => {
-    const formattedAction = action.replace(/_/g, ' ');
-    handleSendMessage(`Please retry: ${formattedAction}`);
-  }, [handleSendMessage]);
+    const isTextWsOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
+    const isAudioActive = audioStream.isActive;
+
+    if (!isTextWsOpen && !isAudioActive) return;
+    
+    const retryText = `Please retry the action: ${action.replace(/_/g, ' ')}`;
+    
+    // Add optimistic user message
+    const userMessage: ChatMessage = {
+      role: 'user',
+      text: retryText,
+      timestamp: formatTime()
+    };
+    setMessages(previousMessages => [...previousMessages, userMessage]);
+    setIsAgentThinking(true);
+    
+    if (isAudioActive) {
+      audioStream.sendTextMessage(retryText);
+    } else if (websocketRef.current) {
+      websocketRef.current.send(JSON.stringify({ text: retryText }));
+    }
+  }, [audioStream]);
 
   return {
     messages,
     contentCards,
-    isChatConnected,
+    isChatConnected: audioStream.isActive ? !audioStream.isConnecting : isChatConnected,
     isAgentThinking,
     handleSendMessage,
     handleRetryAction,

@@ -1,14 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
   ChevronLeft, 
   ChevronRight, 
   Send, 
-  Sparkles, 
-  X, 
-  Plus, 
-  Video, 
-  FileText, 
+  Sparkles,
+  Circle,
+  X,
+  Video,
+  FileText,
   ImageIcon,
+  Plus,
   Mic,
   MicOff,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ export interface SelectedContentItem {
   type: string;
   title?: string;
   image?: string;
+  emailImage?: string;
 }
 
 interface LocalAttachment {
@@ -50,7 +52,6 @@ interface AiAssistantPanelProps {
   children?: React.ReactNode;
   onSend?: (messageText: string, attachedFiles?: File[]) => void;
   connected?: boolean;
-  isThinking?: boolean;
   isAudioActive?: boolean;
   isAudioConnecting?: boolean;
   toggleAudioMode?: () => void;
@@ -64,7 +65,7 @@ interface AiAssistantPanelProps {
 
 export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ 
   isCollapsed, 
-  width = 340,
+  width = 320,
   isResizing = false,
   onMouseDown,
   onToggle,
@@ -72,8 +73,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onRemoveSelected,
   children,
   onSend,
-  connected = false,
-  isThinking = false,
+  connected = true,
   isAudioActive = false,
   isAudioConnecting = false,
   toggleAudioMode,
@@ -84,17 +84,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onToggleMute,
   audioTranscript = null,
 }) => {
+  console.log("[AiAssistantPanel] Rendered. Props:", { connected, isAudioActive, isAudioConnecting, hasToggleAudioMode: !!toggleAudioMode, disableVoice });
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const messageContainerRef = useRef<HTMLDivElement>(null);
-
-  // Auto-scroll message feed to bottom
-  useEffect(() => {
-    if (messageContainerRef.current) {
-      messageContainerRef.current.scrollTop = messageContainerRef.current.scrollHeight;
-    }
-  }, [children, isThinking, audioTranscript]);
 
   const handleFileChange = (changeEvent: React.ChangeEvent<HTMLInputElement>) => {
     const rawFiles = Array.from(changeEvent.target.files || []);
@@ -159,7 +152,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     });
   };
 
-  const handleSend = () => {
+  const handleSubmit = () => {
     if ((!inputMessage.trim() && attachments.length === 0) || !onSend) return;
     // Extract the raw File objects from attachment state
     const rawFiles = attachments.map(item => item.file).filter(Boolean) as File[];
@@ -171,7 +164,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleKeyDown = (keyboardEvent: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (keyboardEvent.key === 'Enter' && !keyboardEvent.shiftKey) {
       keyboardEvent.preventDefault();
-      handleSend();
+      handleSubmit();
     }
   };
 
@@ -185,7 +178,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           isCollapsed ? "w-16" : ""
         )}
       >
-        {/* Resize Handle */}
+        {/* Resize Handle - Invisible Edge (Left side for right panel) */}
         {!isCollapsed && (
           <div 
             className="absolute top-0 left-0 w-1 h-full cursor-col-resize z-50 hover:bg-amber-500/20 transition-colors"
@@ -197,151 +190,135 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <Button 
           variant="secondary" 
           size="icon" 
-          className="absolute -left-3 top-20 h-6 w-6 rounded-full border border-neutral-800 shadow-md z-50 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 cursor-pointer"
+          className="absolute -left-3 top-20 h-6 w-6 rounded-full border border-neutral-800 shadow-md z-50 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 focus:outline-none cursor-pointer"
           onClick={onToggle}
         >
-          {isCollapsed ? <ChevronLeft className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          {!isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
         </Button>
 
-        {isCollapsed ? (
-          <div className="flex-1 flex flex-col items-center py-6 gap-6">
-            <Tooltip>
-              <TooltipTrigger asChild onClick={onToggle}>
-                <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 cursor-pointer border border-amber-500/20">
-                  <Sparkles className="h-5 w-5" />
-                </div>
-              </TooltipTrigger>
-              <TooltipContent side="left">
-                Open AI Agent
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        ) : (
-          <div className="flex-1 flex flex-col h-full overflow-hidden">
-            {/* Header */}
-            <div className="px-5 py-4 border-b border-neutral-800/80 flex items-center justify-between bg-neutral-950/60">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-neutral-100 leading-tight">Event Creative Agent</h2>
-                  <p className="text-[11px] text-neutral-400">Collaborative content partner</p>
-                </div>
+        {/* Header */}
+        <div className="p-4 border-b border-neutral-800/80 flex items-center justify-between">
+          {!isCollapsed ? (
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Sparkles className="h-4 w-4 text-amber-400" />
+                <Circle className="absolute -top-1 -right-1 h-2 w-2 fill-amber-400 text-amber-400 animate-pulse" />
               </div>
-
-              {/* Live Connection Status Indicator */}
-              <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-neutral-900 border border-neutral-800">
-                <span className={cn(
-                  "w-2 h-2 rounded-full",
-                  connected ? "bg-emerald-400" : "bg-amber-400 animate-pulse"
-                )} />
-                <span className="text-[10px] font-medium text-neutral-400">
-                  {connected ? "Connected" : "Connecting"}
-                </span>
-              </div>
+              <h2 className="text-sm font-bold tracking-tight text-neutral-100">AI Assistant</h2>
             </div>
+          ) : (
+            <div className="mx-auto mt-2">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <div className="p-2 cursor-pointer rounded-xl hover:bg-white/5 transition-colors" onClick={onToggle}>
+                    <Sparkles className="h-5 w-5 text-amber-400" />
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent side="left" className="bg-neutral-900 border-neutral-800 text-xs font-medium">
+                  AI Assistant
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          )}
+        </div>
 
-            {/* Message Feed */}
-            <div ref={messageContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3 custom-scrollbar">
-              {children}
+        {/* Message Thread */}
+        <div className="flex-1 overflow-y-auto p-4 pb-6 custom-scrollbar flex flex-col-reverse gap-6">
+          {isCollapsed ? null : (
+            children || (
+              <div className="text-sm text-neutral-500 italic text-center py-10 w-full flex items-center justify-center">
+                Waiting for connection...
+              </div>
+            )
+          )}
+        </div>
 
-              {/* Agent Thinking Indicator */}
-              {isThinking && (
-                <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-neutral-900/60 border border-neutral-800 max-w-[85%] mr-auto shadow-sm animate-in fade-in">
-                  <span className="text-xs text-neutral-400">Thinking...</span>
-                  <span className="flex gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:0ms]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:150ms]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:300ms]" />
+        {/* Input Bar */}
+        {!isCollapsed && (
+          <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/50 animate-in fade-in slide-in-from-bottom-3 duration-300">
+            {/* Compact Voice Mode Dashboard (Placed ABOVE the input bar) */}
+            {(isAudioActive || isAudioConnecting) && (
+              <div className="flex items-center gap-2 px-2.5 py-1.5 mb-3 bg-neutral-900/80 border border-neutral-800 rounded-xl shadow-inner h-10 justify-between animate-in slide-in-from-bottom-2 duration-300">
+                {/* Left: Status Indicator */}
+                <div className="flex items-center gap-1.5 shrink-0 pl-1 select-none">
+                  <span className={cn(
+                    "w-1.5 h-1.5 rounded-full",
+                    isAudioConnecting 
+                      ? "bg-amber-400 animate-pulse" 
+                      : isMuted 
+                        ? "bg-red-500" 
+                        : audioTranscript?.role === 'user'
+                          ? "bg-blue-400 animate-pulse"
+                          : audioTranscript?.role === 'agent'
+                            ? "bg-amber-400 animate-pulse"
+                            : "bg-emerald-400 animate-pulse"
+                  )} />
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                    {isAudioConnecting 
+                      ? "Connecting" 
+                      : isMuted 
+                        ? "Muted" 
+                        : audioTranscript?.role === 'user' 
+                          ? "Speaking" 
+                          : audioTranscript?.role === 'agent' 
+                            ? "Speaking" 
+                            : "Listening"
+                    }
                   </span>
                 </div>
-              )}
-            </div>
 
-            {/* Input Bar */}
-            <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/60 space-y-3">
-              {/* Compact Voice Mode Dashboard (placed above input bar) */}
-              {(isAudioActive || isAudioConnecting) && (
-                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-neutral-900/80 border border-neutral-800 rounded-xl shadow-inner h-10 justify-between animate-in slide-in-from-bottom-2 duration-300">
-                  {/* Status Indicator */}
-                  <div className="flex items-center gap-1.5 shrink-0 pl-1 select-none">
-                    <span className={cn(
-                      "w-1.5 h-1.5 rounded-full",
-                      isAudioConnecting 
-                        ? "bg-amber-400 animate-pulse" 
-                        : isMuted 
-                          ? "bg-red-500" 
-                          : audioTranscript?.role === 'user'
-                            ? "bg-blue-400 animate-pulse"
-                            : audioTranscript?.role === 'agent'
-                              ? "bg-amber-400 animate-pulse"
-                              : "bg-emerald-400 animate-pulse"
-                    )} />
-                    <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
-                      {isAudioConnecting 
-                        ? "Connecting" 
-                        : isMuted 
-                          ? "Muted" 
-                          : audioTranscript?.role === 'user' 
-                            ? "Speaking" 
-                            : audioTranscript?.role === 'agent' 
-                              ? "Speaking" 
-                              : "Listening"
-                      }
-                    </span>
-                  </div>
-
-                  {/* Middle: Compact Waveform Visualizer */}
-                  <div className="flex-1 h-6 min-w-0">
-                    <VoiceWaveform 
-                      micAnalyser={micAnalyser}
-                      playbackAnalyser={playbackAnalyser}
-                      isMuted={isMuted}
-                      activeRole={audioTranscript ? audioTranscript.role : null}
-                    />
-                  </div>
-
-                  {/* Right: Mute/Unmute Toggle */}
-                  <div className="shrink-0">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          onClick={onToggleMute}
-                          variant="ghost"
-                          size="icon"
-                          disabled={isAudioConnecting}
-                          className={cn(
-                            "h-7 w-7 rounded-lg border border-neutral-800 active:scale-95 transition-all cursor-pointer",
-                            isMuted 
-                              ? "bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20 hover:text-red-300" 
-                              : "bg-neutral-800/60 text-neutral-200 hover:bg-neutral-800"
-                          )}
-                        >
-                          {isMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-[10px] font-medium">
-                        {isMuted ? "Unmute Microphone" : "Mute Microphone"}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
+                {/* Middle: Compact Waveform Visualizer */}
+                <div className="flex-1 h-6 min-w-0">
+                  <VoiceWaveform 
+                    micAnalyser={micAnalyser}
+                    playbackAnalyser={playbackAnalyser}
+                    isMuted={isMuted}
+                    activeRole={audioTranscript ? audioTranscript.role : null}
+                  />
                 </div>
-              )}
 
-              {/* Selected Content & Local Attachment Preview Chips */}
+                {/* Right: Mute/Unmute Toggle Icon */}
+                <div className="shrink-0">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        onClick={onToggleMute}
+                        variant="ghost"
+                        size="icon"
+                        disabled={isAudioConnecting}
+                        className={cn(
+                          "h-7 w-7 rounded-lg border border-neutral-800 active:scale-95 transition-all cursor-pointer",
+                          isMuted 
+                            ? "bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20 hover:text-red-300" 
+                            : "bg-neutral-800/60 text-neutral-200 hover:bg-neutral-800"
+                        )}
+                      >
+                        {isMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-[10px] font-medium">
+                      {isMuted ? "Unmute Microphone" : "Mute Microphone"}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              </div>
+            )}
+
+            {/* Standard Input Bar (Always accessible) */}
+            <>
+              {/* Selected Content & Local Attachments */}
               {(selectedContent.length > 0 || attachments.length > 0) && (
-                <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1">
+                <div className="flex flex-wrap gap-2 mb-3 max-h-32 overflow-y-auto custom-scrollbar p-1">
                   {/* Selected Gallery Content Chips */}
                   {selectedContent.map((item) => (
                     <div key={item.id} className="relative group/thumb">
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-700 bg-neutral-900 flex items-center justify-center">
+                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900 flex items-center justify-center">
                             {item.type === 'email' && <FileText className="h-5 w-5 text-neutral-400" />}
                             {item.type === 'poster' && (
                               item.image ? (
-                                <img src={item.image} alt="" className="w-full h-full object-cover" />
+                                <img src={item.image || item.emailImage} alt="" className="w-full h-full object-cover" />
                               ) : (
                                 <ImageIcon className="h-4 w-4 text-neutral-400" />
                               )
@@ -357,7 +334,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                             {item.type === 'text' && <FileText className="h-5 w-5 text-neutral-400" />}
                           </div>
                         </TooltipTrigger>
-                        <TooltipContent side="top" className="text-[10px] max-w-[200px] break-all">
+                        <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-[10px] font-medium max-w-[200px] break-all">
                           {item.title || item.type}
                         </TooltipContent>
                       </Tooltip>
@@ -375,17 +352,15 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     <div key={attachmentItem.id} className="relative group/thumb">
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-700 bg-neutral-900 flex items-center justify-center">
+                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900 flex items-center justify-center">
                             {attachmentItem.type === 'image' && attachmentItem.preview ? (
                               <img src={attachmentItem.preview} alt="" className="w-full h-full object-cover" />
-                            ) : attachmentItem.type === 'image' ? (
-                              <ImageIcon className="h-4 w-4 text-neutral-400" />
                             ) : (
-                              <FileText className="h-5 w-5 text-amber-400" />
+                              attachmentItem.type === 'image' ? <ImageIcon className="h-4 w-4 text-neutral-400" /> : <FileText className="h-5 w-5 text-amber-400" />
                             )}
                           </div>
                         </TooltipTrigger>
-                        <TooltipContent side="top" className="text-[10px] max-w-[200px] break-all">
+                        <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-[10px] font-medium max-w-[200px] break-all">
                           {attachmentItem.name}
                         </TooltipContent>
                       </Tooltip>
@@ -400,60 +375,83 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 </div>
               )}
 
-              <div className="relative flex flex-col gap-2">
+              <div className="relative group">
+                <input 
+                  type="file" 
+                  multiple 
+                  accept="image/*,.pdf" 
+                  className="hidden" 
+                  ref={fileInputRef} 
+                  onChange={handleFileChange} 
+                />
                 <Textarea 
-                  value={inputMessage}
-                  onChange={(changeEvent) => setInputMessage(changeEvent.target.value)}
-                  onKeyDown={handleKeyDown}
                   placeholder={
                     isAudioActive 
                       ? "Type or speak to Agent..." 
-                      : "Ask the agent to brainstorm themes, draft invitations, or plan logistics..."
+                      : "Type a request..."
                   }
-                  className="min-h-[80px] p-3 text-xs bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 rounded-xl"
+                  value={inputMessage}
+                  onChange={(changeEvent) => setInputMessage(changeEvent.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={!connected}
+                  rows={1}
+                  className="pl-20 pr-12 min-h-[44px] max-h-32 py-3 bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 transition-all rounded-xl text-sm resize-none custom-scrollbar"
                 />
 
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <input 
-                      type="file" 
-                      ref={fileInputRef} 
-                      onChange={handleFileChange} 
-                      className="hidden" 
-                      multiple 
-                      accept="image/*,application/pdf"
-                    />
-                    <Button 
-                      variant="ghost" 
-                      size="icon" 
-                      className="h-8 w-8 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-lg cursor-pointer"
-                      onClick={() => fileInputRef.current?.click()}
-                      title="Attach Files"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
-
-                    {toggleAudioMode && (
-                      <VoiceModeButton
-                        isActive={isAudioActive}
-                        isConnecting={isAudioConnecting}
-                        onClick={toggleAudioMode}
-                        disabled={disableVoice}
-                      />
-                    )}
-                  </div>
-
-                  <Button 
-                    className="h-8 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-lg text-xs gap-1.5 cursor-pointer"
-                    onClick={handleSend}
-                    disabled={!inputMessage.trim() && attachments.length === 0}
-                  >
-                    <span>Send</span>
-                    <Send className="h-3 w-3" />
-                  </Button>
+                <div 
+                  className="absolute left-1 bottom-1.5 z-30"
+                  onClick={(clickEvent) => {
+                    clickEvent.stopPropagation();
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button 
+                        type="button"
+                        variant="ghost" 
+                        size="icon" 
+                        className="h-8 w-8 text-neutral-400 hover:text-amber-400 transition-colors hover:bg-amber-500/10 rounded-full cursor-pointer"
+                        disabled={!connected}
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-xs font-medium">
+                      Add files (image or pdf)
+                    </TooltipContent>
+                  </Tooltip>
                 </div>
+
+                {toggleAudioMode && (
+                  <div className="absolute left-10 bottom-1.5 z-30">
+                    <VoiceModeButton
+                      isActive={isAudioActive}
+                      isConnecting={isAudioConnecting}
+                      onClick={toggleAudioMode}
+                      disabled={disableVoice}
+                    />
+                  </div>
+                )}
+
+                <Button 
+                  type="button"
+                  size="icon" 
+                  onClick={handleSubmit}
+                  disabled={!connected || !inputMessage.trim()}
+                  className={cn(
+                    "absolute right-1 bottom-1.5 h-8 w-8 rounded-full transition-all duration-300 z-30 cursor-pointer",
+                    inputMessage.trim() ? "bg-amber-500 text-neutral-950 shadow-md scale-100 opacity-100 font-bold" : "bg-neutral-800 text-neutral-500 scale-90 opacity-50"
+                  )}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
               </div>
-            </div>
+
+              <div className="text-center mt-2">
+                <span className="text-[10px] text-neutral-500">EventMocha Agent can make mistakes.</span>
+              </div>
+            </>
           </div>
         )}
       </aside>
