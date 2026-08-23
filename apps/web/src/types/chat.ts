@@ -1,8 +1,10 @@
 // Server -> client WebSocket message types
 export const WS_MESSAGE_TYPES = {
+  TRANSCRIPT: 'transcript',
   MESSAGE: 'message',
   STATE_UPDATE: 'state_update',
   ERROR: 'error',
+  INTERRUPTED: 'interrupted',
   STREAM: 'stream',
 } as const;
 
@@ -18,7 +20,7 @@ export type WsClientMessageType = typeof WS_CLIENT_MESSAGE_TYPES[keyof typeof WS
 
 // Server -> client WebSocket message envelope
 export interface WsAgentMessage {
-  type: 'message' | 'thinking' | 'error' | 'state_update' | 'stream';
+  type: 'message' | 'thinking' | 'error' | 'state_update' | 'stream' | 'transcript' | 'interrupted';
   author?: string;
   text?: string;
   media_refs?: MediaRef[];
@@ -27,6 +29,7 @@ export interface WsAgentMessage {
   workspace_results?: WorkspaceResult[];
   role?: 'user' | 'agent';
   partial?: boolean;
+  go_away?: boolean;
 }
 
 export interface WorkspaceResult {
