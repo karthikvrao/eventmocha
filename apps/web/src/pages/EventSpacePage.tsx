@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { getAuth } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
-import { formatTime } from '../lib/utils';
+import { cn, formatTime } from '../lib/utils';
 import { Navbar } from '../components/Navbar';
 import { CreateEventModal } from '../components/modals/CreateEventModal';
 import { FilterBar } from '../components/eventspace/FilterBar';
@@ -47,6 +47,15 @@ export default function EventSpacePage() {
     handleSendMessage,
     handleRetryAction,
     isLoading: isSessionLoading,
+    isAudioActive,
+    isAudioConnecting,
+    audioTranscript,
+    toggleAudioMode,
+    sessionInfo,
+    micAnalyser,
+    playbackAnalyser,
+    isMuted,
+    toggleMute,
   } = useEventSession(id || '');
 
   // 2. TanStack Query Hooks (static event info)
@@ -127,6 +136,7 @@ export default function EventSpacePage() {
     resizeObserver.observe(inner);
     resizeObserver.observe(container);
 
+    // Initial check
     if (isMainScrolledToBottom.current) {
       container.scrollTop = container.scrollHeight;
     }
@@ -135,49 +145,42 @@ export default function EventSpacePage() {
       container.removeEventListener('scroll', handleScroll);
       resizeObserver.disconnect();
     };
-  }, [contentCards.length, filteredContent.length, id, isSessionLoading]);  // Re-trigger scroll when items, filters, events, or loading state changes
+  }, [contentCards.length]);
 
-  const handleCreateEvent = async (newEventData: { name: string; description?: string; type?: string }) => {
-    try {
-      const result = await createEventMutation.mutateAsync({
-        name: newEventData.name,
-        description: newEventData.description,
-        event_type: newEventData.type,
-      });
-      setIsModalOpen(false);
-      navigate(`/events/${result.event_id}`);
-    } catch (err) {
-      console.error('Failed to create event:', err);
+  const handleMediaClick = (contentId: string) => {
+    setHighlightedId(contentId);
+    
+    const element = document.getElementById(`card-${contentId}`);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   };
 
-  const mediaItems: MediaItem[] = contentCards
-    .filter(cardItem => cardItem.asset_type === 'video' || cardItem.asset_type === 'image')
-    .map((cardItem) => ({
-      id: cardItem.id,
-      title: cardItem.title || 'Media Asset',
-      type: cardItem.asset_type === 'video' ? 'video' : 'poster',
-      image: cardItem.public_url,
-      timestamp: formatTime(cardItem.created_at),
-      isFavorite: !!favorites[cardItem.id],
-      isSelected: selectedContentIds.includes(cardItem.id)
-    }));
-
-  const openMediaViewer = (itemId: string) => {
-    const itemIndex = mediaItems.findIndex(mediaItem => mediaItem.id === itemId);
-    if (itemIndex !== -1) {
-      setActiveViewerIndex(itemIndex);
-      setIsViewerOpen(true);
-    }
-  };
-
-  const toggleSelect = (contentId: string) => {
-    setSelectedContentIds(previousSelected => 
-      previousSelected.includes(contentId) 
-        ? previousSelected.filter(existingId => existingId !== contentId) 
-        : [...previousSelected, contentId]
+  const handleCreateEvent = (eventData: { name: string; description?: string; type?: string }) => {
+    createEventMutation.mutate(
+      { name: eventData.name, description: eventData.description || '', event_type: eventData.type || 'conference' },
+      {
+        onSuccess: (createdEvent) => {
+          setIsModalOpen(false);
+          navigate(`/events/${createdEvent.event_id}`);
+        },
+      }
     );
   };
+
+  // Group content by created_at ISO string
+  const groupedContent = filteredContent.reduce((groups, item) => {
+    const timeKey = item.created_at || 'unknown';
+    const displayTime = formatTime(item.created_at);
+    // Sortable key: ISO | DisplayTime
+    const key = `${timeKey}|${displayTime}`;
+    
+    if (!groups[key]) {
+      groups[key] = [];
+    }
+    groups[key].push(item);
+    return groups;
+  }, {} as Record<string, typeof contentCards>);
 
   const toggleFavorite = (contentId: string) => {
     setFavorites(previousFavorites => ({
@@ -186,69 +189,64 @@ export default function EventSpacePage() {
     }));
   };
 
-  const handleMediaClick = (contentId: string) => {
-    setHighlightedId(contentId);
-    const element = document.getElementById(`content-card-${contentId}`);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    setTimeout(() => setHighlightedId(null), 3000);
-  };
+  const toggleSelect = useCallback((contentId: string) => {
+    setSelectedContentIds(prev => 
+      prev.includes(contentId) 
+        ? prev.filter(id => id !== contentId)
+        : [...prev, contentId]
+    );
+  }, []);
 
-  const handleCopy = (cardItem: typeof contentCards[0]) => {
-    const textToCopy = cardItem.html_content || cardItem.public_url || cardItem.title;
+  const handleCopy = (card: typeof contentCards[0]) => {
+    const textToCopy = card.html_content || card.public_url || '';
     if (textToCopy) {
       navigator.clipboard.writeText(textToCopy);
     }
   };
 
-  const handleDownload = (cardItem: typeof contentCards[0]) => {
-    if (cardItem.public_url) {
-      const downloadLink = document.createElement('a');
-      downloadLink.href = cardItem.public_url;
-      downloadLink.download = `${cardItem.title || 'asset'}.${cardItem.asset_type === 'video' ? 'mp4' : 'jpg'}`;
-      downloadLink.target = '_blank';
-      downloadLink.rel = 'noreferrer';
-      document.body.appendChild(downloadLink);
-      downloadLink.click();
-      document.body.removeChild(downloadLink);
+  const handleDownload = (card: typeof contentCards[0]) => {
+    if (card.public_url) {
+      const anchor = document.createElement('a');
+      anchor.href = card.public_url;
+      anchor.download = `${card.title || 'asset'}.${card.asset_type === 'video' ? 'mp4' : 'png'}`;
+      anchor.target = '_blank';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
     }
   };
 
-  // Group content by timestamp (using ISO for sorting, but storing display time)
-  const groupedContent = filteredContent.reduce<Record<string, typeof contentCards>>((accumulator, currentItem) => {
-    const isoString = new Date(currentItem.created_at).toISOString();
-    const displayTime = formatTime(currentItem.created_at);
-    // Sortable key: ISO | DisplayTime
-    const groupKey = `${isoString}|${displayTime}`;
-    
-    if (!accumulator[groupKey]) accumulator[groupKey] = [];
-    accumulator[groupKey].push(currentItem);
-    return accumulator;
-  }, {});
+  const openMediaViewer = (contentId: string) => {
+    const visualItems = contentCards.filter(c => c.asset_type === 'image' || c.asset_type === 'video');
+    const index = visualItems.findIndex(c => c.id === contentId);
+    if (index !== -1) {
+      setActiveViewerIndex(index);
+      setIsViewerOpen(true);
+    }
+  };
 
-  // Resizing logic for sidebars
+  const mediaItems: MediaItem[] = contentCards
+    .filter(c => c.asset_type === 'image' || c.asset_type === 'video')
+    .map(c => ({
+      id: c.id,
+      title: c.title,
+      type: (c.content_category === 'video' ? 'video' : 'poster') as 'poster' | 'video' | 'image',
+      image: c.public_url,
+      timestamp: formatTime(c.created_at),
+      isFavorite: !!favorites[c.id],
+      isSelected: selectedContentIds.includes(c.id),
+    }));
+
+  // Sidebar drag-to-resize handlers
   useEffect(() => {
-    const handleMouseMove = (mouseEvent: MouseEvent) => {
+    const handleMouseMove = (mouseMoveEvent: MouseEvent) => {
       if (isDraggingLeft.current) {
-        const newWidth = mouseEvent.clientX;
-        if (newWidth < 100) {
-          setLeftSidebarCollapsed(true);
-          setLeftSidebarWidth(64);
-        } else {
-          setLeftSidebarCollapsed(false);
-          setLeftSidebarWidth(Math.min(Math.max(newWidth, 180), 400));
-        }
+        const newWidth = Math.max(180, Math.min(480, mouseMoveEvent.clientX));
+        setLeftSidebarWidth(newWidth);
       }
       if (isDraggingRight.current) {
-        const newWidth = window.innerWidth - mouseEvent.clientX;
-        if (newWidth < 100) {
-          setRightSidebarCollapsed(true);
-          setRightSidebarWidth(64);
-        } else {
-          setRightSidebarCollapsed(false);
-          setRightSidebarWidth(Math.min(Math.max(newWidth, 240), 600));
-        }
+        const newWidth = Math.max(260, Math.min(600, window.innerWidth - mouseMoveEvent.clientX));
+        setRightSidebarWidth(newWidth);
       }
     };
 
@@ -287,20 +285,19 @@ export default function EventSpacePage() {
   };
 
   const selectedContentItems = contentCards
-    .filter(cardItem => selectedContentIds.includes(cardItem.id))
-    .map(cardItem => ({
-      id: cardItem.id,
-      title: cardItem.title || 'Selected Asset',
-      type: (cardItem.content_category === 'video' ? 'video' : 'poster') as 'poster' | 'video' | 'email',
-      image: cardItem.public_url || cardItem.thumbnail_url,
+    .filter(item => selectedContentIds.includes(item.id))
+    .map(item => ({
+      id: item.id,
+      type: (item.content_category === 'video' ? 'video' : 'poster') as 'poster' | 'video' | 'email',
+      image: item.public_url || item.thumbnail_url,
+      title: item.title,
     }));
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-background text-foreground font-geist">
+    <div className="flex flex-col h-screen overflow-hidden bg-neutral-950 text-neutral-100 font-sans">
       {/* Navbar */}
       <Navbar eventName={activeEventName} />
       
-      {/* Workspace Connection Prompt Banner */}
       <WorkspaceConnectionBanner />
 
       <div className="flex flex-1 overflow-hidden relative">
@@ -319,42 +316,42 @@ export default function EventSpacePage() {
         />
 
         {/* Main Content Area */}
-        <main className="flex-1 bg-background flex flex-col relative">
+        <main className="flex-1 bg-neutral-950 flex flex-col relative overflow-hidden">
           {/* Secondary Filter Bar */}
           <FilterBar 
             activeFilter={activeFilter}
             onFilterChange={setActiveFilter}
           />
           
-          <div ref={mainContentRef} className="flex-1 overflow-y-auto p-4 md:p-12 custom-scrollbar">
+          <div ref={mainContentRef} className="flex-1 overflow-y-auto p-4 md:p-10 custom-scrollbar">
             <div className="max-w-[1400px] mx-auto min-h-full flex flex-col">
               {isSessionLoading ? (
-                <div className="flex-1 flex flex-col items-center justify-center animate-in fade-in zoom-in-95 duration-500">
+                <div className="flex-1 flex flex-col items-center justify-center animate-in fade-in zoom-in-95 duration-500 py-32">
                   <div className="relative">
                     <div className="absolute inset-0 bg-amber-500/20 blur-3xl rounded-full animate-pulse" />
                     <Loader2 className="h-12 w-12 text-amber-500 animate-spin relative z-10" />
                   </div>
                   <h3 className="mt-8 text-xl font-bold text-white tracking-tight">Preparing your space</h3>
-                  <p className="mt-2 text-muted-foreground text-sm">Gathering event assets and history...</p>
+                  <p className="mt-2 text-neutral-400 text-sm">Gathering event assets and history...</p>
                 </div>
               ) : filteredContent.length > 0 ? (
-                <div className="flex flex-col space-y-20">
+                <div className="flex flex-col space-y-16">
                   {Object.entries(groupedContent)
                     .sort(([keyA], [keyB]) => keyA.localeCompare(keyB)) // ISO string sort is chronological
                     .map(([groupKey, items]) => {
                       const displayTime = groupKey.split('|')[1];
                       return (
-                        <div key={groupKey} className="space-y-10">
+                        <div key={groupKey} className="space-y-8">
                           {/* Timestamp Separator */}
                           <div className="flex items-center gap-6 px-4">
-                            <div className="h-[2px] flex-1 bg-gradient-to-r from-transparent via-white/10 to-white/20" />
-                            <span className="text-[11px] font-black text-white/40 uppercase tracking-[0.3em] bg-white/5 border border-white/10 px-4 py-1.5 rounded-full whitespace-nowrap shadow-xl">
+                            <div className="h-[1px] flex-1 bg-gradient-to-r from-transparent via-white/10 to-white/15" />
+                            <span className="text-[11px] font-black text-amber-400/80 uppercase tracking-[0.25em] bg-neutral-900 border border-neutral-800 px-4 py-1.5 rounded-full whitespace-nowrap shadow-xl">
                               {displayTime}
                             </span>
-                            <div className="h-[2px] flex-1 bg-gradient-to-l from-transparent via-white/10 to-white/20" />
+                            <div className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-white/10 to-white/15" />
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-x-12 gap-y-16 px-4">
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-x-8 gap-y-10 px-4">
                             {items.map((cardItem) => (
                               <ContentCard 
                                 key={cardItem.id}
@@ -363,10 +360,10 @@ export default function EventSpacePage() {
                                 type={cardItem.content_category === 'email' ? 'email' : cardItem.content_category === 'video' ? 'video' : 'poster'}
                                 subject={cardItem.subject}
                                 image={cardItem.public_url}
+                                content={cardItem.html_content}
                                 htmlContent={cardItem.html_content}
-                                emailImage={cardItem.content_category === 'email' ? cardItem.public_url : undefined}
-                                isFavorite={!!favorites[cardItem.id]}
                                 isActive={highlightedId === cardItem.id}
+                                isFavorite={!!favorites[cardItem.id]}
                                 isSelected={selectedContentIds.includes(cardItem.id)}
                                 onFavorite={() => toggleFavorite(cardItem.id)}
                                 onCopy={() => handleCopy(cardItem)}
@@ -411,8 +408,42 @@ export default function EventSpacePage() {
           onSend={handleChatSubmit}
           connected={isChatConnected}
           isThinking={isAgentThinking}
+          isAudioActive={isAudioActive}
+          isAudioConnecting={isAudioConnecting}
+          toggleAudioMode={toggleAudioMode}
+          disableVoice={!sessionInfo || isSessionLoading}
+          micAnalyser={micAnalyser}
+          playbackAnalyser={playbackAnalyser}
+          isMuted={isMuted}
+          onToggleMute={toggleMute}
+          audioTranscript={audioTranscript}
         >
           <>
+            {/* Real-time Streaming Voice/Audio Transcript Bubble */}
+            {isAudioActive && audioTranscript && (
+              <div className={cn(
+                "flex flex-col gap-1 max-w-[85%] animate-in fade-in duration-200 my-2",
+                audioTranscript.role === 'user' ? "ml-auto items-end" : "mr-auto"
+              )}>
+                <div className={cn(
+                  "p-3 rounded-2xl text-xs border shadow-sm leading-relaxed transition-all duration-300",
+                  audioTranscript.role === 'user' 
+                    ? "bg-amber-500 text-neutral-950 font-medium rounded-tr-none border-amber-400/30 shadow-lg shadow-amber-500/10" 
+                    : "bg-neutral-900/80 text-neutral-100 rounded-tl-none border-neutral-800"
+                )}>
+                  <p className="text-xs font-medium animate-pulse leading-relaxed">
+                    {audioTranscript.text}
+                  </p>
+                </div>
+                <span className={cn(
+                  "text-[10px] text-neutral-400 opacity-80",
+                  audioTranscript.role === 'user' ? "mr-1 text-right" : "ml-1"
+                )}>
+                  {audioTranscript.role === 'user' ? 'You • Speaking...' : 'Assistant • Transcribing...'}
+                </span>
+              </div>
+            )}
+
             {/* Map messages backwards so the newest is first in the DOM, pushing it natively to the bottom of the flex-col-reverse panel */}
             {messages.slice().reverse().map((chatMessage, messageIndex) => (
               <ChatMessage 

@@ -3,16 +3,20 @@ import {
   ChevronLeft, 
   ChevronRight, 
   Send, 
-  Sparkles,
-  X,
-  Plus,
-  Video,
-  FileText,
-  ImageIcon
+  Sparkles, 
+  X, 
+  Plus, 
+  Video, 
+  FileText, 
+  ImageIcon,
+  Mic,
+  MicOff,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
 import { cn } from '../../lib/utils';
+import { VoiceModeButton } from './VoiceModeButton';
+import { VoiceWaveform } from './VoiceWaveform';
 import {
   Tooltip,
   TooltipContent,
@@ -47,6 +51,15 @@ interface AiAssistantPanelProps {
   onSend?: (messageText: string, attachedFiles?: File[]) => void;
   connected?: boolean;
   isThinking?: boolean;
+  isAudioActive?: boolean;
+  isAudioConnecting?: boolean;
+  toggleAudioMode?: () => void;
+  disableVoice?: boolean;
+  micAnalyser?: AnalyserNode | null;
+  playbackAnalyser?: AnalyserNode | null;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
+  audioTranscript?: { text: string; role: 'user' | 'agent' } | null;
 }
 
 export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ 
@@ -61,6 +74,15 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onSend,
   connected = false,
   isThinking = false,
+  isAudioActive = false,
+  isAudioConnecting = false,
+  toggleAudioMode,
+  disableVoice = false,
+  micAnalyser = null,
+  playbackAnalyser = null,
+  isMuted = false,
+  onToggleMute,
+  audioTranscript = null,
 }) => {
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
@@ -72,7 +94,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     if (messageContainerRef.current) {
       messageContainerRef.current.scrollTop = messageContainerRef.current.scrollHeight;
     }
-  }, [children, isThinking]);
+  }, [children, isThinking, audioTranscript]);
 
   const handleFileChange = (changeEvent: React.ChangeEvent<HTMLInputElement>) => {
     const rawFiles = Array.from(changeEvent.target.files || []);
@@ -221,7 +243,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </div>
 
             {/* Message Feed */}
-            <div ref={messageContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3">
+            <div ref={messageContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3 custom-scrollbar">
               {children}
 
               {/* Agent Thinking Indicator */}
@@ -239,6 +261,74 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
             {/* Input Bar */}
             <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/60 space-y-3">
+              {/* Compact Voice Mode Dashboard (placed above input bar) */}
+              {(isAudioActive || isAudioConnecting) && (
+                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-neutral-900/80 border border-neutral-800 rounded-xl shadow-inner h-10 justify-between animate-in slide-in-from-bottom-2 duration-300">
+                  {/* Status Indicator */}
+                  <div className="flex items-center gap-1.5 shrink-0 pl-1 select-none">
+                    <span className={cn(
+                      "w-1.5 h-1.5 rounded-full",
+                      isAudioConnecting 
+                        ? "bg-amber-400 animate-pulse" 
+                        : isMuted 
+                          ? "bg-red-500" 
+                          : audioTranscript?.role === 'user'
+                            ? "bg-blue-400 animate-pulse"
+                            : audioTranscript?.role === 'agent'
+                              ? "bg-amber-400 animate-pulse"
+                              : "bg-emerald-400 animate-pulse"
+                    )} />
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                      {isAudioConnecting 
+                        ? "Connecting" 
+                        : isMuted 
+                          ? "Muted" 
+                          : audioTranscript?.role === 'user' 
+                            ? "Speaking" 
+                            : audioTranscript?.role === 'agent' 
+                              ? "Speaking" 
+                              : "Listening"
+                      }
+                    </span>
+                  </div>
+
+                  {/* Middle: Compact Waveform Visualizer */}
+                  <div className="flex-1 h-6 min-w-0">
+                    <VoiceWaveform 
+                      micAnalyser={micAnalyser}
+                      playbackAnalyser={playbackAnalyser}
+                      isMuted={isMuted}
+                      activeRole={audioTranscript ? audioTranscript.role : null}
+                    />
+                  </div>
+
+                  {/* Right: Mute/Unmute Toggle */}
+                  <div className="shrink-0">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          onClick={onToggleMute}
+                          variant="ghost"
+                          size="icon"
+                          disabled={isAudioConnecting}
+                          className={cn(
+                            "h-7 w-7 rounded-lg border border-neutral-800 active:scale-95 transition-all cursor-pointer",
+                            isMuted 
+                              ? "bg-red-500/10 text-red-400 border-red-500/20 hover:bg-red-500/20 hover:text-red-300" 
+                              : "bg-neutral-800/60 text-neutral-200 hover:bg-neutral-800"
+                          )}
+                        >
+                          {isMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-[10px] font-medium">
+                        {isMuted ? "Unmute Microphone" : "Mute Microphone"}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                </div>
+              )}
+
               {/* Selected Content & Local Attachment Preview Chips */}
               {(selectedContent.length > 0 || attachments.length > 0) && (
                 <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1">
@@ -315,28 +405,43 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   value={inputMessage}
                   onChange={(changeEvent) => setInputMessage(changeEvent.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Ask the agent to brainstorm themes, draft invitations, or plan logistics..."
+                  placeholder={
+                    isAudioActive 
+                      ? "Type or speak to Agent..." 
+                      : "Ask the agent to brainstorm themes, draft invitations, or plan logistics..."
+                  }
                   className="min-h-[80px] p-3 text-xs bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 rounded-xl"
                 />
 
                 <div className="flex items-center justify-between">
-                  <input 
-                    type="file" 
-                    ref={fileInputRef} 
-                    onChange={handleFileChange} 
-                    className="hidden" 
-                    multiple 
-                    accept="image/*,application/pdf"
-                  />
-                  <Button 
-                    variant="ghost" 
-                    size="icon" 
-                    className="h-8 w-8 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-lg cursor-pointer"
-                    onClick={() => fileInputRef.current?.click()}
-                    title="Attach Files"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <input 
+                      type="file" 
+                      ref={fileInputRef} 
+                      onChange={handleFileChange} 
+                      className="hidden" 
+                      multiple 
+                      accept="image/*,application/pdf"
+                    />
+                    <Button 
+                      variant="ghost" 
+                      size="icon" 
+                      className="h-8 w-8 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 rounded-lg cursor-pointer"
+                      onClick={() => fileInputRef.current?.click()}
+                      title="Attach Files"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </Button>
+
+                    {toggleAudioMode && (
+                      <VoiceModeButton
+                        isActive={isAudioActive}
+                        isConnecting={isAudioConnecting}
+                        onClick={toggleAudioMode}
+                        disabled={disableVoice}
+                      />
+                    )}
+                  </div>
 
                   <Button 
                     className="h-8 px-4 bg-amber-500 hover:bg-amber-400 text-neutral-950 font-bold rounded-lg text-xs gap-1.5 cursor-pointer"

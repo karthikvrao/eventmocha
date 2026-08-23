@@ -136,7 +136,7 @@ export function useAudioStream({
       if (audioTracks.length > 0) {
         audioTracks[0].enabled = !audioTracks[0].enabled;
         setIsMuted(!audioTracks[0].enabled);
-        console.log("[useAudioStream] Microphone mute state toggled to:", !tracks[0].enabled);
+        console.log("[useAudioStream] Microphone mute state toggled to:", !audioTracks[0].enabled);
       }
     }
   }, []);
@@ -195,9 +195,9 @@ export function useAudioStream({
         },
       });
       micStreamRef.current = micStream;
+      console.log("[useAudioStream] connectStream: Microphone stream acquired successfully.");
 
       const micSource = captureAudioContext.createMediaStreamSource(micStream);
-      console.log("[useAudioStream] connectStream: Microphone stream acquired successfully.");
       
       // Create AnalyserNode for user speech visualization
       const inputAnalyser = captureAudioContext.createAnalyser();

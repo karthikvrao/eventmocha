@@ -4,6 +4,7 @@ import { useChatHistory, useEventMedia, eventKeys } from './useEvents';
 import type { WsAgentMessage, ChatMessage, ContentCard, MediaRef } from '../types/chat';
 import { ASSET_TYPES } from '../types/chat';
 import { useQueryClient } from '@tanstack/react-query';
+import { useAudioStream } from './useAudioStream';
 import { formatTime } from '../lib/utils';
 
 export function useEventSession(eventId: string) {
@@ -23,7 +24,7 @@ export function useEventSession(eventId: string) {
     setContentCards([]);
   }, [sessionInfo?.sessionId]);
 
-  const handleAgentResponse = (agentPayload: WsAgentMessage) => {
+  const handleAgentResponse = useCallback((agentPayload: WsAgentMessage) => {
     setIsAgentThinking(false);
     
     if (agentPayload.text) {
@@ -72,7 +73,93 @@ export function useEventSession(eventId: string) {
         return [...previousCards, ...uniqueNewCards];
       });
     }
-  };
+  }, []);
+
+  // Live voice streaming state
+  const [audioTranscript, setAudioTranscript] = useState<{ text: string; role: 'user' | 'agent' } | null>(null);
+  const accumulatedUserTranscriptRef = useRef<string>('');
+  const accumulatedAgentTranscriptRef = useRef<string>('');
+
+  const audioStream = useAudioStream({
+    eventId,
+    userId: sessionInfo?.userId || '',
+    sessionId: sessionInfo?.sessionId || '',
+    onTranscript: (incomingText, speechRole, isPartial) => {
+      if (speechRole === 'user') {
+        accumulatedAgentTranscriptRef.current = ''; // User speaks, clear agent transcript
+        // Always accumulate incoming text into the ref so the transcript grows
+        accumulatedUserTranscriptRef.current += incomingText;
+        if (isPartial) {
+          // Show the growing transcript as a single live bubble
+          setAudioTranscript({ text: accumulatedUserTranscriptRef.current, role: speechRole });
+        } else {
+          // Non-partial = end of user utterance — commit to messages
+          const fullUserUtterance = accumulatedUserTranscriptRef.current.trim();
+          accumulatedUserTranscriptRef.current = '';
+          setAudioTranscript(null);
+          if (fullUserUtterance) {
+            setMessages(previousMessages => {
+              const lastMessage = previousMessages[previousMessages.length - 1];
+              if (lastMessage && lastMessage.role === 'user' && lastMessage.text === fullUserUtterance) {
+                console.log("[useEventSession] Skipping duplicate user transcript message:", fullUserUtterance);
+                return previousMessages;
+              }
+              const userTranscriptMessage: ChatMessage = {
+                role: 'user',
+                text: fullUserUtterance,
+                timestamp: formatTime(),
+              };
+              return [...previousMessages, userTranscriptMessage];
+            });
+            setIsAgentThinking(true);
+          }
+        }
+      } else if (speechRole === 'agent') {
+        accumulatedUserTranscriptRef.current = '';  // Agent speaks, clear user transcript
+        // Always accumulate incoming text into the ref so the transcript grows
+        accumulatedAgentTranscriptRef.current += incomingText;
+        // Show the growing transcript as a single live bubble
+        setAudioTranscript({ text: accumulatedAgentTranscriptRef.current, role: speechRole });
+        if (!isPartial) {
+          setIsAgentThinking(false);
+        }
+      }
+    },
+    onResponse: (responsePayload) => {
+      // Fallback to accumulated agent transcript text if the response payload has no text
+      const finalAgentText = (responsePayload.text || accumulatedAgentTranscriptRef.current || '').trim();
+      accumulatedAgentTranscriptRef.current = '';
+      setAudioTranscript(null);
+
+      const hasMedia = responsePayload.media_refs && responsePayload.media_refs.length > 0;
+      const hasWorkspace = responsePayload.workspace_results && responsePayload.workspace_results.length > 0;
+
+      if (finalAgentText || hasMedia || hasWorkspace) {
+        handleAgentResponse({
+          ...responsePayload,
+          text: finalAgentText,
+        });
+      }
+    },
+    onStateUpdate: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.detail(eventId) });
+    },
+    onError: (errorMessage) => {
+      setIsAgentThinking(false);
+      console.error("[useEventSession] Audio error:", errorMessage);
+    },
+  });
+
+  const toggleAudioMode = useCallback(() => {
+    console.log("[useEventSession] toggleAudioMode called. Current isActive:", audioStream.isActive);
+    if (audioStream.isActive) {
+      console.log("[useEventSession] Stopping voice mode...");
+      audioStream.stopVoice();
+    } else {
+      console.log("[useEventSession] Starting voice mode...");
+      audioStream.startVoice();
+    }
+  }, [audioStream]);
 
   // 1. Determine Session ID by fetching from the backend
   useEffect(() => {
@@ -173,9 +260,12 @@ export function useEventSession(eventId: string) {
           try {
             const agentPayload = JSON.parse(eventMessage.data) as WsAgentMessage;
             
+            // "thinking" is sent immediately when the agent starts processing,
+            // before potentially long image generation completes.
             if (agentPayload.type === 'error') {
               setIsAgentThinking(false);
-              console.error('Agent error received:', agentPayload.text);
+              // Handle as alert for immediate user feedback
+              alert(agentPayload.text || "Oops! I encountered an error. Please try again.");
               return;
             }
 
@@ -218,11 +308,23 @@ export function useEventSession(eventId: string) {
         ws.close();
       }
     };
-  }, [sessionInfo, eventId]);
+  }, [sessionInfo, eventId, handleAgentResponse, queryClient]);
 
   const handleSendMessage = async (messageText: string, attachedFiles?: File[]) => {
-    const isSocketOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
+    // If audio mode is active, prefer sending text messages through audio stream queue
+    if (audioStream.isActive) {
+      const userMessage: ChatMessage = {
+        role: 'user',
+        text: messageText,
+        timestamp: formatTime(),
+      };
+      setMessages(previousMessages => [...previousMessages, userMessage]);
+      setIsAgentThinking(true);
+      audioStream.sendTextMessage(messageText);
+      return;
+    }
 
+    const isSocketOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
     if ((!messageText.trim() && (!attachedFiles || attachedFiles.length === 0)) || !isSocketOpen) return;
 
     // Build local preview media refs for immediate rendering in user message bubble
@@ -246,7 +348,7 @@ export function useEventSession(eventId: string) {
     setMessages(previousMessages => [...previousMessages, userMessage]);
     setIsAgentThinking(true);
 
-    // Upload files to storage and collect GCS / local URIs
+    // Upload files to storage and collect storage URIs
     const uploadedImageUrls: string[] = [];
     if (attachedFiles && attachedFiles.length > 0 && sessionInfo) {
       const firebaseAuth = getAuth();
@@ -262,7 +364,6 @@ export function useEventSession(eventId: string) {
 
       for (const fileItem of attachedFiles) {
         try {
-          // 1. Get signed upload URL from backend
           const queryParams = new URLSearchParams({
             event_id: eventId,
             session_id: sessionInfo.sessionId,
@@ -281,18 +382,15 @@ export function useEventSession(eventId: string) {
 
           const { signed_url, dest_path } = await signedResponse.json();
 
-          // 2. Upload the file binary
           await fetch(signed_url, {
             method: 'PUT',
             headers: { 'Content-Type': fileItem.type },
             body: fileItem,
           });
 
-          // 3. Construct storage URI
           const storageUri = bucketName ? `gs://${bucketName}/${dest_path}` : `local://${dest_path}`;
           uploadedImageUrls.push(storageUri);
 
-          // 4. Record uploaded media asset in Firestore
           await fetch(`${apiBaseUrl}/api/events/${eventId}/media`, {
             method: 'POST',
             headers: {
@@ -337,5 +435,13 @@ export function useEventSession(eventId: string) {
     setMessages,
     setContentCards,
     isLoading: isFetchingSession || isLoadingHistory || isLoadingMedia,
+    isAudioActive: audioStream.isActive,
+    isAudioConnecting: audioStream.isConnecting,
+    audioTranscript,
+    toggleAudioMode,
+    micAnalyser: audioStream.micAnalyser,
+    playbackAnalyser: audioStream.playbackAnalyser,
+    isMuted: audioStream.isMuted,
+    toggleMute: audioStream.toggleMute,
   };
 }
