@@ -4,20 +4,22 @@ Thin routing agent that:
 - Greets users and answers general questions about EventMocha.
 - Routes requests to EventInfoGatherer (gather event details) or
   ContentPipeline (generate content + workspace actions).
-- Uses BuiltInPlanner (thinking_level="low") so it reasons before routing —
+- Uses BuiltInPlanner (thinking_level="low") in text mode so it reasons before routing —
   preventing premature or incorrect delegation.
 
-Sub-agents:
-  - EventInfoGatherer: multi-turn info collection only.
-  - ContentPipeline: SequentialAgent(ContentGenerationManager, ResponseFormatter).
+Dual entry points:
+- text_orchestrator (Orchestrator): Standard text chat runner
+- voice_orchestrator (VoiceOrchestrator): Live voice bidirectional streaming runner
 """
 
 from google.adk.agents import LlmAgent
 from google.adk.planners import BuiltInPlanner
+from google.adk.tools.agent_tool import AgentTool
 from google.genai import types
 
 from .event_info_gatherer import event_info_gatherer
 from .content_pipeline import content_pipeline
+from .voice_gemini import VoiceCompatibleGemini
 from ..tools.datetime_tool import current_datetime_tool
 from ..config import settings, get_thinking_config
 
@@ -85,15 +87,33 @@ Tone: Enthusiastic but concise.
 Emoji rules: use for casual events; none for official/corporate/somber events unless the user asks.
 """
 
+_VOICE_MODE_ADDENDUM = """
+## VOICE MODE SPECIFIC RULES
+You are running in LIVE VOICE mode. You must speak naturally, clearly, and concisely.
+1. ALWAYS respond in conversational sentences. 
+2. NEVER output any markdown formatting, headers, or bullet points in your speech, as they cannot be spoken naturally.
+3. NEVER output URLs or raw links. Instead, describe where the user can find the information (e.g. "I've created the calendar event, you can check the card on your screen").
+4. Keep all spoken responses extremely brief — ideally under 3 sentences. One question per turn maximum.
+5. In voice mode, ContentPipeline is a tool, not a sub-agent. When you call ContentPipeline, you run it as a tool and report the result. If ContentPipeline generates content (posters, tasks, calendar events, etc.), you should only speak the short text summary (the "data.text" key) to the user. The structured data and visual assets will be rendered on their screen automatically.
+"""
+
+_VOICE_ROUTING_REMINDER = """
+## ROUTING INSTRUCTIONS (NO PLANNER)
+Evaluate the user request and immediately transfer control or call the tool:
+- If the user wants to start planning/creating an event and details are missing -> Transfer to EventInfoGatherer.
+- If the user wants to generate content or perform a Google Workspace action (calendar, task, draft email) -> Call the **ContentPipeline** tool.
+- If greeting or asking general questions, answer in 1-2 brief sentences and do not call tools or transfer.
+"""
+
 _SUB_AGENTS = [event_info_gatherer, content_pipeline]
 _TOOLS = [current_datetime_tool]
 
-orchestrator_planner = None
+text_orchestrator_planner = None
 thinking_configuration = get_thinking_config(settings.model_orchestrator, "low")
 if thinking_configuration:
-    orchestrator_planner = BuiltInPlanner(thinking_config=thinking_configuration)
+    text_orchestrator_planner = BuiltInPlanner(thinking_config=thinking_configuration)
 
-orchestrator = LlmAgent(
+text_orchestrator = LlmAgent(
     name="Orchestrator",
     model=settings.model_orchestrator,
     description=(
@@ -102,7 +122,7 @@ orchestrator = LlmAgent(
     ),
     sub_agents=_SUB_AGENTS,
     tools=_TOOLS,
-    planner=orchestrator_planner,
+    planner=text_orchestrator_planner,
     generate_content_config=types.GenerateContentConfig(
         http_options=types.HttpOptions(
             retry_options=types.HttpRetryOptions(
@@ -114,4 +134,46 @@ orchestrator = LlmAgent(
         ),
     ),
     instruction=BASE_INSTRUCTION,
+)
+
+# Create voice-specific version of event_info_gatherer
+# It runs in live mode with the live audio model and audio rules.
+voice_event_info_gatherer = event_info_gatherer.clone()
+voice_event_info_gatherer.model = VoiceCompatibleGemini(model=settings.model_voice_orchestrator)
+voice_event_info_gatherer.instruction += """
+
+## VOICE MODE SPECIFIC RULES
+You are running in LIVE VOICE mode. You must speak naturally, clearly, and concisely.
+1. ALWAYS respond in conversational sentences. 
+2. NEVER output any markdown formatting, headers, or bullet points in your speech.
+3. NEVER output URLs or raw links.
+4. Keep all spoken responses extremely brief — ideally under 3 sentences. One question per turn maximum.
+5. In voice mode, the ContentPipeline is NOT a sub-agent but a tool called by the VoiceOrchestrator.
+   Therefore, when you are ready to hand off or if the user asks for Workspace actions:
+   → transfer control back to **VoiceOrchestrator** (the parent) instead of ContentPipeline.
+   Say: "Alright, handing back to the main assistant to process that." and transfer to **VoiceOrchestrator** immediately.
+"""
+
+voice_orchestrator = LlmAgent(
+    name="VoiceOrchestrator",
+    model=VoiceCompatibleGemini(model=settings.model_voice_orchestrator),
+    description=(
+        "EventMocha's main AI assistant in voice mode — greets users, answers questions, "
+        "and coordinates event content creation end-to-end via voice."
+    ),
+    # Only voice_event_info_gatherer is run in live mode (as a sub-agent)
+    sub_agents=[voice_event_info_gatherer],
+    # content_pipeline is executed in text mode via AgentTool
+    tools=_TOOLS + [AgentTool(agent=content_pipeline)],
+    generate_content_config=types.GenerateContentConfig(
+        http_options=types.HttpOptions(
+            retry_options=types.HttpRetryOptions(
+                initial_delay=1.0,
+                max_delay=30.0,
+                attempts=3,
+                http_status_codes=[408, 429, 500, 502, 503, 504],
+            ),
+        ),
+    ),
+    instruction=BASE_INSTRUCTION + "\n\n" + _VOICE_MODE_ADDENDUM + "\n\n" + _VOICE_ROUTING_REMINDER,
 )

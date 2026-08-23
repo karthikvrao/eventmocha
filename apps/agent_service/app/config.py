@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     google_cloud_project: str = "eventmocha-dev"
     google_cloud_location: str = "us-central1"
     agent_engine_location: str | None = None
+    # Separate location for the audio/Live API model. Defaults to google_cloud_location.
+    # Useful when GOOGLE_CLOUD_LOCATION=global (for gemini-3.x image models) but the
+    # Live API audio model (gemini-live-*) is only available in specific regions.
+    gc_voice_model_location: str | None = None
     gcs_bucket_name: str = "eventmocha-media"
     firebase_project_id: str = "eventmocha-dev"
     agent_app_name: str = "eventmocha"
@@ -31,7 +35,7 @@ class Settings(BaseSettings):
 
     # Model configuration for agents
     model_orchestrator: str = "gemini-3.5-flash-lite"
-    model_audio_orchestrator: str = "gemini-3.5-flash-lite"
+    model_voice_orchestrator: str = "gemini-3.5-flash-lite"
     model_event_info_gatherer: str = "gemini-3.5-flash-lite"
     model_research_and_planner: str = "gemini-3.5-flash-lite"
     model_content_generation_manager: str = "gemini-3.5-flash-lite"
@@ -41,11 +45,17 @@ class Settings(BaseSettings):
     model_video_generator: str = "gemini-3.5-flash-lite"
     model_image_generation: str = "gemini-3.1-flash-lite-image"
 
+    # Voice / Live API configuration
+    voice_mode_enabled: bool = False
+    voice_name: str = "Charon"  # Default voice for Live API
+
     @model_validator(mode="after")
     def configure_environment(self) -> "Settings":
         """Fallback derived locations and export third-party library environment variables."""
         if not self.agent_engine_location:
             self.agent_engine_location = self.google_cloud_location
+        if not self.gc_voice_model_location:
+            self.gc_voice_model_location = self.google_cloud_location
 
         # Sync OAuth library flags to os.environ for oauthlib internals
         os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = self.oauthlib_relax_token_scope

@@ -1,3 +1,5 @@
+"""FastAPI application entry point for EventMocha Agent Service."""
+
 import os
 import logging
 from dotenv import load_dotenv
@@ -7,10 +9,11 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService, VertexAiSessionService
 
 from .config import settings
-from .agent import root_agent
+from .agent import root_agent, voice_orchestrator
 from .api.health import router as health_router
 from .api.auth import router as auth_router
 from .api.chat import router as chat_router
+from .api.voice_chat import router as voice_chat_router
 from .api.events import router as events_router
 from .api.media import router as media_router
 from .api.workspace_auth import router as workspace_auth_router
@@ -29,9 +32,15 @@ if settings.runtime_env == "production" and settings.agent_engine_id:
 else:
     session_service = InMemorySessionService()
 
-# ADK Runner for orchestrating agent interactions
+# ADK Runners for text and voice modes
 runner = Runner(
     agent=root_agent,
+    app_name=settings.agent_app_name,
+    session_service=session_service,
+)
+
+voice_runner = Runner(
+    agent=voice_orchestrator,
     app_name=settings.agent_app_name,
     session_service=session_service,
 )
@@ -57,12 +66,14 @@ app.add_middleware(
 
 # Attach runtime singletons to FastAPI application state for WebSocket / Routers to access
 app.state.runner = runner
+app.state.voice_runner = voice_runner
 app.state.session_service = session_service
 
 # Register API routers
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(voice_chat_router)
 app.include_router(events_router)
 app.include_router(media_router)
 app.include_router(workspace_auth_router)

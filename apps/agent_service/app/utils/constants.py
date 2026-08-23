@@ -14,12 +14,20 @@ IMAGE_JPEG_QUALITY = 85
 SIGNED_URL_EXPIRATION_MINUTES = 15
 THUMBNAIL_MAX_WIDTH = 200
 
+# Audio / Live Voice API
+AUDIO_PCM_MIME_TYPE = "audio/pcm;rate=16000"
+
 # WebSocket Message Types (server -> client)
 class WsMessageType:
+    TRANSCRIPT = "transcript"
     MESSAGE = "message"
     STATE_UPDATE = "state_update"
     ERROR = "error"
+    INTERRUPTED = "interrupted"
     STREAM = "stream"
+
+# Agent Names (used to filter intermediate responses)
+AGENT_CONTENT_GENERATION_MANAGER = "ContentGenerationManager"
 
 # Workspace Action Labels
 WORKSPACE_ACTION_LABELS = {
