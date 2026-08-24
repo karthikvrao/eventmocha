@@ -8,12 +8,16 @@ from firebase_admin import auth as fb_auth
 
 from ..config import settings
 from ..services import firestore_service
+from ..services.token_service import has_workspace_consent
 from .auth import get_current_user
 from ..models.chat import InitChatRequest, InitChatResponse
 from google.genai import types
 from app.utils.helpers import parse_agent_response, process_image
 from .session_utils import prepare_session_state, maybe_refresh_workspace_token
-from app.utils.constants import WsMessageType
+from app.utils.constants import (
+    AGENT_CONTENT_GENERATION_MANAGER,
+    WsMessageType,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +48,13 @@ async def init_chat(payload: InitChatRequest, request: Request, user: dict = Dep
         event_data["metadata"] = metadata
 
     # 3. Create the session in the session service
-    #    Seed it with the event_id, event_info, and user_id for tools.
+    #    Seed it with the event_id, event_info, user_id, and workspace_consent.
     #    This ensures even the first run in a fresh session has the correct context.
     initial_state = {
         "event_id": event_id,
         "event_info": event_data,   # nested shape — agents read/write this
         "user_id": user_id,
+        "workspace_consent": await has_workspace_consent(user_id),
     }
 
     adk_session = await session_service.create_session(
@@ -76,6 +81,7 @@ async def init_chat(payload: InitChatRequest, request: Request, user: dict = Dep
 @router.get("/api/chat/{session_id}/history")
 async def get_chat_history(session_id: str, request: Request, user: dict = Depends(get_current_user)):
     """Fetch the full chat history for a session to reconstruct the timeline."""
+    # Access session_service from app state (set in main.py) to avoid circular imports
     session_service = request.app.state.session_service
     app_name = settings.agent_app_name
     user_id = user["uid"]
@@ -91,6 +97,45 @@ async def get_chat_history(session_id: str, request: Request, user: dict = Depen
     # Iterate through the ADK session timeline
     for session_event in session.events:
         try:
+            # 1. Handle user speech transcription event (from voice mode, doesn't have event.content)
+            input_transcription = getattr(session_event, "input_transcription", None)
+            if input_transcription and getattr(input_transcription, "text", None):
+                timestamp_val = getattr(session_event, "timestamp", None)
+                ts_formatted = (
+                    datetime.fromtimestamp(timestamp_val, tz=utc_timezone.utc).isoformat()
+                    if timestamp_val
+                    else None
+                )
+                msg_payload = {
+                    "type": WsMessageType.MESSAGE,
+                    "role": "user",
+                    "text": input_transcription.text.strip(),
+                    "timestamp": ts_formatted,
+                }
+                if msg_payload["text"]:
+                    messages.append(msg_payload)
+                continue
+
+            # 1b. Handle agent speech transcription event (from voice mode, doesn't have event.content)
+            output_transcription = getattr(session_event, "output_transcription", None)
+            if output_transcription and getattr(output_transcription, "text", None):
+                timestamp_val = getattr(session_event, "timestamp", None)
+                ts_formatted = (
+                    datetime.fromtimestamp(timestamp_val, tz=utc_timezone.utc).isoformat()
+                    if timestamp_val
+                    else None
+                )
+                msg_payload = {
+                    "type": WsMessageType.MESSAGE,
+                    "role": "assistant",
+                    "text": output_transcription.text.strip(),
+                    "timestamp": ts_formatted,
+                }
+                if msg_payload["text"]:
+                    messages.append(msg_payload)
+                continue
+
+            # 2. Handle standard events with content (typing or final agent response)
             content = getattr(session_event, "content", None)
             if not content or not getattr(content, "parts", None):
                 continue
@@ -100,12 +145,15 @@ async def get_chat_history(session_id: str, request: Request, user: dict = Depen
             parts_list = content.parts
             raw_text = "\n".join([part_elem.text for part_elem in parts_list if getattr(part_elem, "text", None)])
             
-            # Filter assistant events: only include final responses
+            # Only include final responses for assistant or any user input.
+            # Skip CGM intermediate responses — ResponseFormatter's output is canonical.
             if role_val == "assistant":
                 is_final = False
                 if hasattr(session_event, "is_final_response"):
                     is_final = session_event.is_final_response()
                 if not is_final:
+                    continue
+                if author_val == AGENT_CONTENT_GENERATION_MANAGER:
                     continue
 
             timestamp_val = getattr(session_event, "timestamp", None)
@@ -121,24 +169,28 @@ async def get_chat_history(session_id: str, request: Request, user: dict = Depen
                 "text": raw_text,
                 "timestamp": ts_formatted,
             }
-
+            
             # Parse structured JSON from assistant responses
             # Uses the same shared parser as the WebSocket handler so the UI renders
             # identically on page refresh.
             if role_val == "assistant":
-                parsed_data = parse_agent_response(raw_text)
-                msg_payload.update(parsed_data)
-                if not msg_payload.get("text", "").strip():
+                parsed_dict = parse_agent_response(raw_text)
+                msg_payload.update(parsed_dict)
+                has_media = bool(msg_payload.get("media_refs"))
+                has_workspace = bool(msg_payload.get("workspace_results"))
+                has_html = bool(msg_payload.get("html_content"))
+                has_text = bool(msg_payload.get("text", "").strip())
+                if not (has_text or has_media or has_workspace or has_html):
                     continue
             elif role_val == "user":
                 if not msg_payload.get("text", "").strip():
                     continue
-            
+
             messages.append(msg_payload)
-        except Exception as parse_err:
-            logger.error(f"Error parsing session event {getattr(session_event, 'id', 'unknown')}: {parse_err}", exc_info=True)
+        except Exception as error_message:
+            logger.error(f"Error parsing session event {getattr(session_event, 'id', 'unknown')}: {error_message}", exc_info=True)
             continue
-    
+            
     return {"messages": messages}
 
 
@@ -171,7 +223,8 @@ async def chat_ws(
     runner = websocket.app.state.runner
     session_service = websocket.app.state.session_service
 
-    # Retrieve existing session or create a new one
+    # Get the ADK session — it should already exist from init_chat.
+    # If not found, create a new one (letting the service generate the ID).
     existing_session = await session_service.get_session(
         app_name=app_name, user_id=user_id, session_id=session_id
     )
@@ -323,21 +376,31 @@ async def chat_ws(
                                 if fn_res.name == "ResearchAndPlanner":
                                     logger.info(f" <- [FULL PLAN] ResearchAndPlanner:\n{res_str}")
 
-                    # Stream intermediate partial text chunks
+                    # Send partial text chunks (streaming) to client for non-final events.
                     if event_item.content and event_item.content.parts and not event_item.is_final_response():
                         text_chunk = "".join(
                             part_elem.text for part_elem in event_item.content.parts
                             if hasattr(part_elem, "text") and part_elem.text
                         )
-                        if text_chunk:
+                        if text_chunk and event_item.author not in (AGENT_CONTENT_GENERATION_MANAGER,):
                             await websocket.send_json({
                                 "type": WsMessageType.STREAM,
                                 "text": text_chunk,
                                 "author": event_item.author
                             })
 
-                    # Handle final response event
+                    # When the agent responds, send it back to the client.
+                    # Skip ContentGenerationManager's final response — it's intermediate.
+                    # ResponseFormatter (next in the ContentPipeline SequentialAgent)
+                    # produces the canonical final output that should be sent to the client.
                     if event_item.is_final_response():
+                        if event_item.author == AGENT_CONTENT_GENERATION_MANAGER:
+                            logger.info(
+                                f"Skipping intermediate CGM response "
+                                f"(ResponseFormatter will produce final output)"
+                            )
+                            continue
+
                         # Safeguard: skip empty control events
                         if not event_item.content or not event_item.content.parts:
                             logger.debug(f"Skipping empty final response event from {event_item.author}")
@@ -349,12 +412,25 @@ async def chat_ws(
                                 text_parts_list.append(part_elem.text)
                         raw_response_text = "\n".join(text_parts_list)
 
+                        # Diagnostic: log raw response so we can verify JSON + image pipeline
+                        logger.info(
+                            f"[chat.py] Raw response from {event_item.author} "
+                            f"(first 300 chars): {raw_response_text[:300]!r}"
+                        )
+
+                        # Use the shared parser to extract media, HTML, workspace results
                         parsed_response = parse_agent_response(raw_response_text)
                         response_payload = {
                             "type": WsMessageType.MESSAGE,
                             "author": event_item.author,
                             **parsed_response,
                         }
+
+                        if "media_refs" in parsed_response:
+                            logger.info(
+                                f"[chat.py] JSON parsed OK — media_assets count: {len(parsed_response['media_refs'])}. "
+                                f"Asset IDs: {[m.get('asset_id') for m in parsed_response['media_refs']]}"
+                            )
 
                         await websocket.send_json(response_payload)
                         logger.info(f"Sent final response to client for session {session_id}")

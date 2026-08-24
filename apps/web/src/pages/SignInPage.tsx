@@ -7,7 +7,7 @@ import { Logo } from '../components/brand/Logo';
 import { Button } from '../components/ui/button';
 // import { Input } from '../components/ui/input';
 // import { Label } from '../components/ui/label';
-import { FileText, Image as ImageIcon } from 'lucide-react';
+import { FileText, Image as ImageIcon, Mic } from 'lucide-react';
 // import { Eye, EyeOff } from 'lucide-react';
 
 export default function SignInPage() {
@@ -62,10 +62,10 @@ export default function SignInPage() {
             Collaborative AI-Powered Event Agent
           </h1>
           <p className="text-neutral-400 text-base max-w-lg mb-8 leading-relaxed">
-            Brainstorm themes, design posters, generate Veo teaser videos, and coordinate events through collaborative agent workflows.
+            Brainstorm themes, design posters, generate Veo teaser videos, and coordinate Google Workspace actions through seamless voice and chat collaboration.
           </p>
 
-          <div className="grid grid-cols-2 gap-3 max-w-xs">
+          <div className="grid grid-cols-3 gap-3 max-w-xs">
             <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
               <FileText className="h-5 w-5 text-amber-400 mx-auto mb-2" />
               <span className="text-xs font-semibold text-neutral-300">Discovery</span>
@@ -73,6 +73,10 @@ export default function SignInPage() {
             <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
               <ImageIcon className="h-5 w-5 text-orange-400 mx-auto mb-2" />
               <span className="text-xs font-semibold text-neutral-300">Media</span>
+            </div>
+            <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
+              <Mic className="h-5 w-5 text-amber-400 mx-auto mb-2" />
+              <span className="text-xs font-semibold text-neutral-300">Live Voice</span>
             </div>
           </div>
         </div>

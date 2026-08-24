@@ -7,7 +7,7 @@ import { Logo } from '../components/brand/Logo';
 import { Button } from '../components/ui/button';
 // import { Input } from '../components/ui/input';
 // import { Label } from '../components/ui/label';
-import { FileText, Image as ImageIcon } from 'lucide-react';
+import { FileText, Image as ImageIcon, Mic } from 'lucide-react';
 // import { Eye, EyeOff } from 'lucide-react';
 
 export default function SignUpPage() {
@@ -70,7 +70,7 @@ export default function SignUpPage() {
             Create an account to begin planning events and generating cohesive multimedia assets with your collaborative agent.
           </p>
 
-          <div className="grid grid-cols-2 gap-3 max-w-xs">
+          <div className="grid grid-cols-3 gap-3 max-w-xs">
             <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
               <FileText className="h-5 w-5 text-amber-400 mx-auto mb-2" />
               <span className="text-xs font-semibold text-neutral-300">Discovery</span>
@@ -78,6 +78,10 @@ export default function SignUpPage() {
             <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
               <ImageIcon className="h-5 w-5 text-orange-400 mx-auto mb-2" />
               <span className="text-xs font-semibold text-neutral-300">Media</span>
+            </div>
+            <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
+              <Mic className="h-5 w-5 text-amber-400 mx-auto mb-2" />
+              <span className="text-xs font-semibold text-neutral-300">Live Voice</span>
             </div>
           </div>
         </div>

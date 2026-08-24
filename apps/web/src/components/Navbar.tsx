@@ -3,7 +3,17 @@ import { useNavigate } from 'react-router';
 import { useAuth } from '../contexts/AuthContext';
 import { Logo } from './brand/Logo';
 import { Input } from './ui/input';
-import { Search, LogOut, ChevronDown } from 'lucide-react';
+import { 
+  Search, 
+  Settings, 
+  LogOut, 
+  ChevronDown,
+  Bell,
+  CheckCircle2,
+  Link2Off
+} from 'lucide-react';
+import { useWorkspaceStatus } from '@/hooks/useWorkspaceStatus';
+import { WorkspacePermissionsModal } from './WorkspacePermissionsModal';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { Button } from './ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 
 interface NavbarProps {
@@ -22,6 +33,8 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ eventName, showSearch = true }) => {
   const { user, signOut } = useAuth();
+  const { hasConsent } = useWorkspaceStatus();
+  const [isModalOpen, setIsModalOpen] = React.useState(false);
   const navigate = useNavigate();
 
   const handleSignOut = async () => {
@@ -55,29 +68,63 @@ export const Navbar: React.FC<NavbarProps> = ({ eventName, showSearch = true }) 
           )}
         </div>
 
-        {/* Right: User Profile Dropdown */}
+        {/* Right: Actions & Profile */}
         <div className="flex items-center gap-2 shrink-0">
+          {eventName && (
+            <Button variant="ghost" size="icon" className="h-9 w-9 text-neutral-400 hover:text-neutral-100 relative">
+              <Bell className="h-4 w-4" />
+              <span className="absolute top-2 right-2 w-1.5 h-1.5 bg-amber-500 rounded-full border border-neutral-950" />
+            </Button>
+          )}
+
+          <Button variant="ghost" size="icon" className="hidden sm:flex h-9 w-9 text-neutral-400 hover:text-neutral-100">
+            <Settings className="h-4 w-4" />
+          </Button>
+
           <DropdownMenu>
             <DropdownMenuTrigger className="flex items-center gap-2 p-1 hover:bg-neutral-800/60 rounded-full transition-all cursor-pointer outline-none border-none bg-transparent">
               <Avatar className="h-8 w-8 border border-neutral-800">
                 <AvatarImage src={user?.photoURL || ""} alt={user?.displayName || "User"} />
-                <AvatarFallback>
+                <AvatarFallback className="bg-amber-500/10 text-amber-400 uppercase font-bold text-xs">
                   {user?.displayName?.[0] || user?.email?.[0] || "U"}
                 </AvatarFallback>
               </Avatar>
               <ChevronDown className="h-4 w-4 text-neutral-400" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-56 mt-1 border-neutral-800 bg-neutral-900/95 backdrop-blur-md">
               <DropdownMenuGroup>
-                <DropdownMenuLabel>
+                <DropdownMenuLabel className="font-normal">
                   <div className="flex flex-col space-y-0.5">
-                    <p className="text-xs font-bold text-neutral-200">{user?.displayName || "Profile"}</p>
-                    <p className="text-[11px] text-neutral-500 truncate">{user?.email}</p>
+                    <p className="text-xs font-bold leading-none text-neutral-200">{user?.displayName || "Profile"}</p>
+                    <p className="text-[11px] leading-none text-neutral-500 truncate">{user?.email}</p>
                   </div>
                 </DropdownMenuLabel>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-red-400 hover:bg-red-500/10 hover:text-red-300" onClick={handleSignOut}>
+              <DropdownMenuGroup>
+                <DropdownMenuItem 
+                  className="cursor-pointer transition-colors" 
+                  onClick={() => setIsModalOpen(true)}
+                >
+                  <div className="flex items-center justify-between w-full gap-3 py-0.5">
+                    <div className="flex items-center gap-2">
+                      {hasConsent ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <Link2Off className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
+                      )}
+                      <span className="text-xs">Google Workspace</span>
+                    </div>
+                    {hasConsent ? (
+                      <span className="text-[9px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider shrink-0 leading-none h-[18px] flex items-center">Connected</span>
+                    ) : (
+                      <span className="text-[9px] bg-amber-500/10 text-amber-400 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider shrink-0 leading-none h-[18px] flex items-center">Not Linked</span>
+                    )}
+                  </div>
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="cursor-pointer text-red-400 focus:bg-red-500/10 focus:text-red-300 transition-colors" onClick={handleSignOut}>
                 <LogOut className="mr-2 h-3.5 w-3.5" />
                 <span>Sign Out</span>
               </DropdownMenuItem>
@@ -85,6 +132,11 @@ export const Navbar: React.FC<NavbarProps> = ({ eventName, showSearch = true }) 
           </DropdownMenu>
         </div>
       </div>
+      
+      <WorkspacePermissionsModal 
+        isOpen={isModalOpen} 
+        onOpenChange={setIsModalOpen}
+      />
     </nav>
   );
 };

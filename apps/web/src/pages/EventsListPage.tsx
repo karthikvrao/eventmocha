@@ -8,6 +8,7 @@ import { Plus, LayoutGrid, List, Filter, Sparkles, Search, Loader2 } from 'lucid
 import { Input } from '../components/ui/input';
 import { CreateEventModal } from '../components/modals/CreateEventModal';
 import { useEvents, useCreateEvent } from '../hooks/useEvents';
+import { WorkspaceConnectionBanner } from '../components/WorkspaceConnectionBanner';
 
 export default function EventsListPage() {
   const [view, setView] = useState<'card' | 'list'>('card');
@@ -59,6 +60,7 @@ export default function EventsListPage() {
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100">
       <Navbar />
+      <WorkspaceConnectionBanner />
       
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-in fade-in duration-300">
         {/* Page Header */}

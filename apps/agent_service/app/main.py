@@ -1,4 +1,4 @@
-"""FastAPI application entry point for EventMocha Agent Service."""
+import app.patches.adk_schema_fix  # noqa: F401 — must be first (ADK #3424 fix)
 
 import os
 import logging

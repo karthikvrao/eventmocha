@@ -8,7 +8,7 @@ WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1
 
 # Install workspace-mcp (--no-cache keeps image size small)
-RUN uv pip install --system --no-cache workspace-mcp
+RUN uv pip install --system --no-cache 'workspace-mcp==1.25.0'
 
 # Cloud Run injects the PORT environment variable (default 8080)
 ENV PORT=8080

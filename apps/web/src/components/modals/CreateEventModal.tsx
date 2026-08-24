@@ -49,12 +49,14 @@ export function CreateEventModal({ isOpen, onClose, onCreate, isCreating = false
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent showCloseButton={false} className="sm:max-w-[480px] p-0 overflow-hidden border-neutral-800 bg-neutral-950 shadow-2xl rounded-3xl relative">
+      <DialogContent showCloseButton={false} className="sm:max-w-[480px] p-0 overflow-hidden border-neutral-800 bg-neutral-950 shadow-2xl rounded-3xl">
         {/* Custom Close Button */}
-        <DialogClose onClick={onClose}>
-          <div className="absolute right-5 top-5 p-2 rounded-full hover:bg-neutral-800 text-neutral-400 hover:text-neutral-100 transition-colors cursor-pointer z-50">
-            <X className="h-4 w-4" />
-          </div>
+        <DialogClose
+          render={
+            <button className="absolute right-5 top-5 p-2 rounded-full hover:bg-neutral-800 text-neutral-400 hover:text-neutral-100 transition-colors cursor-pointer z-50" />
+          }
+        >
+          <X className="h-4 w-4" />
         </DialogClose>
 
         <DialogHeader className="p-6 pb-4 flex flex-col gap-1 border-b border-neutral-800/60">
@@ -91,7 +93,7 @@ export function CreateEventModal({ isOpen, onClose, onCreate, isCreating = false
               <Label htmlFor="type" className="text-xs font-bold uppercase tracking-wider text-neutral-400 ml-0.5">
                 Event Type
               </Label>
-              <Select value={type} onValueChange={(val) => setType(val)} required>
+              <Select value={type} onValueChange={(val) => setType(val || '')} required>
                 <SelectTrigger id="type" className="h-11 bg-neutral-900/60 border-neutral-800 focus:border-amber-500/40 transition-all rounded-xl px-4 text-sm w-full">
                   <SelectValue placeholder="Select type" />
                 </SelectTrigger>
