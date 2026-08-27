@@ -1,0 +1,11 @@
+.gcloudignore
+.git
+.gitignore
+.venv/
+.adk/
+.local_storage/
+.turbo/
+__pycache__/
+*.pyc
+.env
+.env.*

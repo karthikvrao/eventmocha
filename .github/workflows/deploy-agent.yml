@@ -18,13 +18,13 @@ jobs:
     name: Deploy Agent Service to Cloud Run
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.EM_DEPLOYER_SA_KEY }}
 
-      - uses: google-github-actions/setup-gcloud@v2
+      - uses: google-github-actions/setup-gcloud@v3
 
       - name: Deploy to Cloud Run
         run: |
@@ -32,7 +32,7 @@ jobs:
             --source apps/agent_service \
             --project $PROJECT_ID \
             --region $REGION \
-            --service-account ${{ secrets.EM_AGENT_SVC_SA || format('eventmocha-agent-sa@{0}.iam.gserviceaccount.com', secrets.GCP_PROJECT_ID)}} \
+            --service-account ${{ secrets.EM_AGENT_SVC_SA || format('eventmocha-agent-svc-sa@{0}.iam.gserviceaccount.com', secrets.GCP_PROJECT_ID)}} \
             --allow-unauthenticated \
             --set-env-vars "RUNTIME_ENV=production,\
             GOOGLE_CLOUD_PROJECT=${{ secrets.GCP_PROJECT_ID }},\
@@ -45,8 +45,8 @@ jobs:
             AGENT_ENGINE_ID=${{ secrets.AGENT_ENGINE_ID }},\
             AGENT_ENGINE_LOCATION=${{ secrets.AGENT_ENGINE_LOCATION || 'asia-south1' }},\
             WORKSPACE_MCP_URL=${{ secrets.WORKSPACE_MCP_URL }},\
-            WORKSPACE_REDIRECT_URI=${{ secrets.WORKSPACE_REDIRECT_URI }},\
-            FRONTEND_ORIGIN=${{ secrets.FRONTEND_ORIGIN }},\
+            WORKSPACE_REDIRECT_URI=${{ secrets.WORKSPACE_REDIRECT_URI || format('https://eventmocha-agent-service-{0}.asia-south1.run.app/api/auth/workspace/callback', secrets.GCP_PROJECT_ID) }},\
+            FRONTEND_ORIGIN=${{ secrets.FRONTEND_ORIGIN || format('https://{0}.web.app', secrets.GCP_PROJECT_ID) }},\
             GOOGLE_OAUTH_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_CLIENT_ID }},\
             GOOGLE_OAUTH_CLIENT_SECRET=${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }},\
             TOKEN_ENCRYPTION_KEY=${{ secrets.TOKEN_ENCRYPTION_KEY }},\

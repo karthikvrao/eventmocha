@@ -1,0 +1,12 @@
+.venv
+.adk
+.local_storage
+.turbo
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.env
+.env.*
+.git
+.gitignore
