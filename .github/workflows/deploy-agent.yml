@@ -32,7 +32,7 @@ jobs:
             --source apps/agent_service \
             --project $PROJECT_ID \
             --region $REGION \
-            --service-account ${{ secrets.EM_AGENT_SVC_SA }} \
+            --service-account ${{ secrets.EM_AGENT_SVC_SA || format('eventmocha-agent-sa@{0}.iam.gserviceaccount.com', secrets.GCP_PROJECT_ID)}} \
             --allow-unauthenticated \
             --set-env-vars "RUNTIME_ENV=production,\
             GOOGLE_CLOUD_PROJECT=${{ secrets.GCP_PROJECT_ID }},\

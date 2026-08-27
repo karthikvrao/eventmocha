@@ -24,21 +24,15 @@ jobs:
       - name: Setup Google Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Build and push container image
-        run: |
-          gcloud builds submit \
-            --tag gcr.io/$PROJECT_ID/workspace-mcp \
-            ./infra/workspace-mcp/
-
-      - name: Deploy to Cloud Run
+      - name: Deploy Workspace MCP to Cloud Run
         run: |
           gcloud run deploy workspace-mcp \
-            --image gcr.io/$PROJECT_ID/workspace-mcp \
+            --source ./infra/workspace-mcp \
+            --project $PROJECT_ID \
             --region $REGION \
             --service-account ${{ secrets.EM_MCP_SVC_SA || format('eventmocha-workspace-mcp-sa@{0}.iam.gserviceaccount.com', secrets.GCP_PROJECT_ID) }} \
             --no-allow-unauthenticated \
-            --set-env-vars "MCP_ENABLE_OAUTH21=true,EXTERNAL_OAUTH21_PROVIDER=true,WORKSPACE_MCP_STATELESS_MODE=true,OAUTHLIB_INSECURE_TRANSPORT=0" \
-            --set-secrets "GOOGLE_OAUTH_CLIENT_ID=GOOGLE_OAUTH_CLIENT_ID:latest,GOOGLE_OAUTH_CLIENT_SECRET=GOOGLE_OAUTH_CLIENT_SECRET:latest" \
+            --set-env-vars "MCP_ENABLE_OAUTH21=true,EXTERNAL_OAUTH21_PROVIDER=true,WORKSPACE_MCP_STATELESS_MODE=true,OAUTHLIB_INSECURE_TRANSPORT=0,GOOGLE_OAUTH_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_CLIENT_ID }},GOOGLE_OAUTH_CLIENT_SECRET=${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}" \
             --min-instances 0 \
             --max-instances 3
 
