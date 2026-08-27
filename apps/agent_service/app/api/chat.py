@@ -335,7 +335,15 @@ async def chat_ws(
             # Pass the user's message to the ADK runner.
             # The workspace access token, user_id, and consent will be applied
             # via state_delta parameter of run_async.
-            logger.info(f"Running agent for user={user_id}, session={session_id}")
+            event_info_preview = existing_session.state.get("event_info", {})
+            consent_preview = existing_session.state.get("workspace_consent")
+            has_token = bool(existing_session.state.get("_workspace_access_token") or run_state_delta.get("_workspace_access_token"))
+            logger.info(
+                f"=== [WS RUN AGENT START] user={user_id}, session={session_id}, event_id={event_id} ===\n"
+                f" -> event_info keys: {list(event_info_preview.keys()) if isinstance(event_info_preview, dict) else event_info_preview}\n"
+                f" -> workspace_consent: {consent_preview!r} | has_access_token: {has_token}\n"
+                f" -> user_msg text: {user_msg.get('text', '')[:100]!r}"
+            )
 
             # Capture state before run to detect changes (e.g. via EventInfoGatherer)
             state_before = json.dumps(existing_session.state.get("event_info", {}), sort_keys=True)
@@ -394,13 +402,6 @@ async def chat_ws(
                     # ResponseFormatter (next in the ContentPipeline SequentialAgent)
                     # produces the canonical final output that should be sent to the client.
                     if event_item.is_final_response():
-                        if event_item.author == AGENT_CONTENT_GENERATION_MANAGER:
-                            logger.info(
-                                f"Skipping intermediate CGM response "
-                                f"(ResponseFormatter will produce final output)"
-                            )
-                            continue
-
                         # Safeguard: skip empty control events
                         if not event_item.content or not event_item.content.parts:
                             logger.debug(f"Skipping empty final response event from {event_item.author}")
@@ -412,11 +413,20 @@ async def chat_ws(
                                 text_parts_list.append(part_elem.text)
                         raw_response_text = "\n".join(text_parts_list)
 
-                        # Diagnostic: log raw response so we can verify JSON + image pipeline
+                        # Diagnostic: log full raw response from any responding agent
                         logger.info(
-                            f"[chat.py] Raw response from {event_item.author} "
-                            f"(first 300 chars): {raw_response_text[:300]!r}"
+                            f"[chat.py] Final response from author='{event_item.author}' "
+                            f"(length {len(raw_response_text)} chars):\n{raw_response_text[:100]}"
                         )
+
+                        # CGM is an intermediate step in ContentPipeline; ResponseFormatter
+                        # reads session state and produces the canonical structured JSON.
+                        if event_item.author == AGENT_CONTENT_GENERATION_MANAGER:
+                            logger.info(
+                                "[chat.py] Logged intermediate CGM response. Skipping WebSocket dispatch "
+                                "so ResponseFormatter can provide the canonical formatted payload."
+                            )
+                            continue
 
                         # Use the shared parser to extract media, HTML, workspace results
                         parsed_response = parse_agent_response(raw_response_text)
@@ -426,11 +436,12 @@ async def chat_ws(
                             **parsed_response,
                         }
 
-                        if "media_refs" in parsed_response:
-                            logger.info(
-                                f"[chat.py] JSON parsed OK — media_assets count: {len(parsed_response['media_refs'])}. "
-                                f"Asset IDs: {[m.get('asset_id') for m in parsed_response['media_refs']]}"
-                            )
+                        logger.info(
+                            f"[chat.py] Dispatched to client for author='{event_item.author}' | "
+                            f"keys={list(parsed_response.keys())} | "
+                            f"media_refs={len(parsed_response.get('media_refs', []))} | "
+                            f"workspace_results={len(parsed_response.get('workspace_results', []))}"
+                        )
 
                         await websocket.send_json(response_payload)
                         logger.info(f"Sent final response to client for session {session_id}")

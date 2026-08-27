@@ -108,10 +108,7 @@ Evaluate the user request and immediately transfer control or call the tool:
 _SUB_AGENTS = [event_info_gatherer, content_pipeline]
 _TOOLS = [current_datetime_tool]
 
-text_orchestrator_planner = None
-thinking_configuration = get_thinking_config(settings.model_orchestrator, "low")
-if thinking_configuration:
-    text_orchestrator_planner = BuiltInPlanner(thinking_config=thinking_configuration)
+text_orchestrator_planner = BuiltInPlanner(thinking_config=get_thinking_config(settings.model_orchestrator, types.ThinkingLevel.LOW))
 
 text_orchestrator = LlmAgent(
     name="Orchestrator",

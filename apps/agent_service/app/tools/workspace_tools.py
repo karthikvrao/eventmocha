@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # MCP tool names — driven by env var, shared with McpToolset's tool_filter
 # ---------------------------------------------------------------------------
+# Filter out empty strings to handle trailing commas or empty env var
 WORKSPACE_MCP_TOOLS: list[str] = [
     tool_name.strip() for tool_name in os.environ.get("WORKSPACE_MCP_TOOLS", "").split(",")
     if tool_name.strip()

@@ -80,7 +80,7 @@ class VoiceCompatibleGemini(Gemini):
     """Custom Gemini model subclass that uses VoiceCompatibleGeminiLlmConnection.
 
     Also overrides `api_client` and `_live_api_client` to use the
-    `gc_voice_model_location` from config. This allows the main
+    `google_cloud_voice_model_location` from config. This allows the main
     GOOGLE_CLOUD_LOCATION to be set to 'global' (for gemini-3.x image models)
     while the Live API voice model runs in a specific region (e.g. europe-west8).
 
@@ -90,33 +90,33 @@ class VoiceCompatibleGemini(Gemini):
 
     @cached_property
     def api_client(self):
-        """Override to use gc_voice_model_location instead of default GOOGLE_CLOUD_LOCATION."""
+        """Override to use google_cloud_voice_model_location instead of default GOOGLE_CLOUD_LOCATION."""
         from google.genai import Client
         from ..config import settings
 
         # Only override location if gc_audio_model_location differs from the default
         # GOOGLE_CLOUD_LOCATION. If they're the same, fall through to parent behavior.
-        if settings.gc_voice_model_location != settings.google_cloud_location:
+        if settings.google_cloud_voice_model_location != settings.google_cloud_location:
             logger.info(
-                f"VoiceCompatibleGemini: Using location={settings.gc_voice_model_location} "
+                f"VoiceCompatibleGemini: Using location={settings.google_cloud_voice_model_location} "
                 f"(overriding default {settings.google_cloud_location})"
             )
-            return Client(vertexai=True, location=settings.gc_voice_model_location)
+            return Client(vertexai=True, location=settings.google_cloud_voice_model_location)
         return super().api_client
 
     @cached_property
     def _live_api_client(self):
-        """Override to use gc_voice_model_location for Live API connections."""
+        """Override to use google_cloud_voice_model_location for Live API connections."""
         from google.genai import Client
         from ..config import settings
 
-        if settings.gc_voice_model_location != settings.google_cloud_location:
+        if settings.google_cloud_voice_model_location != settings.google_cloud_location:
             logger.info(
-                f"VoiceCompatibleGemini: Live API using location={settings.gc_voice_model_location}"
+                f"VoiceCompatibleGemini: Live API using location={settings.google_cloud_voice_model_location}"
             )
             return Client(
                 vertexai=True,
-                location=settings.gc_voice_model_location,
+                location=settings.google_cloud_voice_model_location,
                 http_options=types.HttpOptions(
                     headers=self._tracking_headers(),
                     api_version=self._live_api_version,

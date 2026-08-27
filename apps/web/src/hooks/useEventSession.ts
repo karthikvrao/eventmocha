@@ -25,6 +25,12 @@ export function useEventSession(eventId: string) {
 
   const handleAgentResponse = useCallback((agentPayload: WsAgentMessage) => {
     setIsAgentThinking(false);
+    console.log("[useEventSession] handleAgentResponse received payload:", {
+      textLength: agentPayload.text?.length,
+      mediaCount: agentPayload.media_refs?.length || 0,
+      workspaceCount: agentPayload.workspace_results?.length || 0,
+      payload: agentPayload,
+    });
     
     if (agentPayload.text) {
       const newAgentMessage: ChatMessage = {

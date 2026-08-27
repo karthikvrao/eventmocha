@@ -197,22 +197,61 @@ export default function EventSpacePage() {
     }));
   };
 
-  const handleCopy = (card: typeof contentCards[0]) => {
+  const handleCopy = async (card: typeof contentCards[0]) => {
+    // If it's an image and has a public URL, copy as image blob to clipboard
+    if (card.asset_type === 'image' && card.public_url) {
+      try {
+        const response = await fetch(card.public_url);
+        const imageBlob = await response.blob();
+        const imageElement = new Image();
+        imageElement.crossOrigin = 'anonymous';
+        imageElement.src = URL.createObjectURL(imageBlob);
+        await new Promise((resolve, reject) => {
+          imageElement.onload = resolve;
+          imageElement.onerror = reject;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = imageElement.naturalWidth;
+        canvas.height = imageElement.naturalHeight;
+        const canvasContext = canvas.getContext('2d');
+        if (canvasContext) {
+          canvasContext.drawImage(imageElement, 0, 0);
+          canvas.toBlob(async (pngBlob) => {
+            if (pngBlob) {
+              await navigator.clipboard.write([
+                new ClipboardItem({ 'image/png': pngBlob }),
+              ]);
+            }
+          }, 'image/png');
+          return;
+        }
+      } catch (copyError) {
+        console.warn('Image clipboard write failed, falling back to text copy:', copyError);
+      }
+    }
     const textToCopy = card.html_content || card.public_url || '';
     if (textToCopy) {
-      navigator.clipboard.writeText(textToCopy);
+      await navigator.clipboard.writeText(textToCopy);
     }
   };
 
-  const handleDownload = (card: typeof contentCards[0]) => {
-    if (card.public_url) {
+  const handleDownload = async (card: typeof contentCards[0]) => {
+    if (!card.public_url) return;
+    try {
+      const response = await fetch(card.public_url);
+      const fileBlob = await response.blob();
+      const blobUrl = URL.createObjectURL(fileBlob);
       const anchor = document.createElement('a');
-      anchor.href = card.public_url;
-      anchor.download = `${card.title || 'asset'}.${card.asset_type === 'video' ? 'mp4' : 'png'}`;
-      anchor.target = '_blank';
+      anchor.href = blobUrl;
+      const fileExtension = card.asset_type === 'video' ? 'mp4' : 'jpg';
+      anchor.download = `${card.title || 'asset'}.${fileExtension}`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
+      URL.revokeObjectURL(blobUrl);
+    } catch (downloadError) {
+      console.error('Failed to trigger direct download, falling back to window open:', downloadError);
+      window.open(card.public_url, '_blank');
     }
   };
 
@@ -225,12 +264,12 @@ export default function EventSpacePage() {
     setTimeout(() => setHighlightedId(null), 3000);
   };
 
-  // Group content by timestamp (using ISO for sorting, but storing display time)
+  // Group content by timestamp (using minute-level ISO bucket for grouping, display time for header)
   const groupedContent = filteredContent.reduce<Record<string, typeof contentCards>>((accumulator, item) => {
-    const isoTimestamp = new Date(item.created_at).toISOString();
+    const minuteIso = new Date(item.created_at).toISOString().slice(0, 16);
     const displayTime = formatTime(item.created_at);
-    // Sortable key: ISO | DisplayTime
-    const groupKey = `${isoTimestamp}|${displayTime}`;
+    // Sortable key: ISO minute | DisplayTime
+    const groupKey = `${minuteIso}|${displayTime}`;
     
     if (!accumulator[groupKey]) accumulator[groupKey] = [];
     accumulator[groupKey].push(item);
@@ -380,9 +419,8 @@ export default function EventSpacePage() {
                                 type={item.content_category === 'email' ? 'email' : item.content_category === 'video' ? 'video' : 'poster'}
                                 subject={item.subject}
                                 image={item.public_url}
-                                content={item.html_content}
-                                htmlContent={item.html_content}
-                                emailImage={item.content_category === 'email' ? item.public_url : undefined}
+                                content={item.rich_content || item.html_content}
+                                htmlContent={item.rich_content || item.html_content}
                                 isFavorite={!!favorites[item.id]}
                                 isActive={highlightedId === item.id}
                                 isSelected={selectedContentIds.includes(item.id)}

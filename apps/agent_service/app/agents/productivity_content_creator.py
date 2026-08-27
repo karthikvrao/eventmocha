@@ -13,7 +13,25 @@ Context flows in from session state via {current_datetime?}, {event_info?},
 from google.adk.agents import LlmAgent
 from google.genai import types as genai_types
 from .models import ProductivityContent
-from ..config import settings
+from ..config import settings, get_thinking_config
+
+
+pcc_generate_content_config = genai_types.GenerateContentConfig(
+    response_mime_type="application/json",
+    http_options=genai_types.HttpOptions(
+        retry_options=genai_types.HttpRetryOptions(
+            initial_delay=1.0,
+            max_delay=30.0,
+            attempts=3,
+            http_status_codes=[408, 429, 500, 502, 503, 504],
+        ),
+    ),
+)
+
+pcc_generate_content_config.thinking_config = get_thinking_config(
+    settings.model_productivity_content_creator, 
+    genai_types.ThinkingLevel.MEDIUM
+)
 
 
 productivity_content_creator = LlmAgent(
@@ -29,17 +47,7 @@ productivity_content_creator = LlmAgent(
     output_key="productivity_content",
     # Enforce structured JSON output via Controlled Generation
     output_schema=ProductivityContent,
-    generate_content_config=genai_types.GenerateContentConfig(
-        response_mime_type="application/json",
-        http_options=genai_types.HttpOptions(
-            retry_options=genai_types.HttpRetryOptions(
-                initial_delay=1.0,
-                max_delay=30.0,
-                attempts=3,
-                http_status_codes=[408, 429, 500, 502, 503, 504],
-            ),
-        ),
-    ),
+    generate_content_config=pcc_generate_content_config,
     instruction="""\
 ## ROLE
 You are a productivity content specialist for event management. Your job is to

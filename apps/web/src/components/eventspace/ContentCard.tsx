@@ -29,7 +29,6 @@ interface ContentCardProps {
   subject?: string;
   content?: string;
   htmlContent?: string;
-  emailImage?: string;
   isFavorite: boolean;
   isActive?: boolean;
   isSelected?: boolean;
@@ -55,7 +54,6 @@ export const ContentCard: React.FC<ContentCardProps> = ({
   subject,
   content,
   htmlContent,
-  emailImage,
   isFavorite,
   isActive,
   isSelected,
@@ -125,42 +123,27 @@ export const ContentCard: React.FC<ContentCardProps> = ({
 
         {/* Main Content / Media */}
         <div className={cn("relative flex-1", !isEmail && "w-full")}>
-          {isEmail ? (
-            <div className="p-8 space-y-8">
-              {emailImage && (
-                <div 
-                  className="rounded-xl overflow-hidden border border-white/5 shadow-2xl cursor-pointer"
-                  onClick={onOpenViewer}
-                >
-                  <img 
-                    src={emailImage} 
-                    alt="email content" 
-                    className="w-full h-auto object-cover max-h-[400px] transition-transform duration-700 group-hover:scale-[1.02]" 
-                  />
-                </div>
-              )}
-
-              <div className="space-y-4">
-                {htmlContent ? (
-                  <div className="text-sm md:text-base leading-relaxed text-neutral-200">
-                    {parse(DOMPurify.sanitize(htmlContent, {
-                      ALLOWED_TAGS: ['div', 'p', 'h1', 'h2', 'h3', 'h4', 'span', 'a', 'img',
-                                     'table', 'tr', 'td', 'th', 'thead', 'tbody', 'br', 'hr',
-                                     'strong', 'em', 'ul', 'ol', 'li', 'article', 'section'],
-                      ALLOWED_ATTR: ['style', 'src', 'alt', 'href', 'target', 'rel',
-                                     'data-content-type', 'data-subject', 'data-platform'],
-                    }))}
-                  </div>
-                ) : (
-                  <p className="text-sm md:text-base text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                    {content}
-                  </p>
-                )}
-                <div className="pt-6 flex gap-3">
-                  <div className="h-2 w-32 rounded-full bg-white/5" />
-                  <div className="h-2 w-64 rounded-full bg-white/5" />
-                </div>
+          {htmlContent ? (
+            <div className="p-6 md:p-8 space-y-6">
+              <div className="text-sm md:text-base leading-relaxed text-neutral-200">
+                {parse(DOMPurify.sanitize(htmlContent, {
+                  ALLOWED_TAGS: [
+                    'div', 'p', 'h1', 'h2', 'h3', 'h4', 'span', 'a', 'img',
+                    'table', 'tr', 'td', 'th', 'thead', 'tbody', 'br', 'hr',
+                    'strong', 'em', 'ul', 'ol', 'li', 'article', 'section'
+                  ],
+                  ALLOWED_ATTR: [
+                    'style', 'src', 'alt', 'href', 'target', 'rel',
+                    'data-content-type', 'data-subject', 'data-platform'
+                  ],
+                }))}
               </div>
+            </div>
+          ) : content ? (
+            <div className="p-6 md:p-8 space-y-4">
+              <p className="text-sm md:text-base text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                {content}
+              </p>
             </div>
           ) : (
             <div 

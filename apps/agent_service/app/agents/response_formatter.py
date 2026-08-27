@@ -15,8 +15,24 @@ from google.adk.agents import LlmAgent
 from google.genai import types as genai_types
 
 from .models import FinalResponse
-from ..config import settings
+from ..config import settings, get_thinking_config
 
+formatter_generate_content_config = genai_types.GenerateContentConfig(
+    response_mime_type="application/json",
+    http_options=genai_types.HttpOptions(
+        retry_options=genai_types.HttpRetryOptions(
+            initial_delay=1.0,
+            max_delay=30.0,
+            attempts=3,
+            http_status_codes=[408, 429, 500, 502, 503, 504],
+        ),
+    ),
+)
+
+formatter_generate_content_config.thinking_config = get_thinking_config(
+    settings.model_response_formatter, 
+    genai_types.ThinkingLevel.MINIMAL
+)
 
 response_formatter = LlmAgent(
     name="ResponseFormatter",
@@ -33,17 +49,7 @@ response_formatter = LlmAgent(
     # Enforce structured output — NO tools here, so output_schema works reliably.
     output_schema=FinalResponse,
     output_key="structured_agent_response",
-    generate_content_config=genai_types.GenerateContentConfig(
-        response_mime_type="application/json",
-        http_options=genai_types.HttpOptions(
-            retry_options=genai_types.HttpRetryOptions(
-                initial_delay=1.0,
-                max_delay=30.0,
-                attempts=3,
-                http_status_codes=[408, 429, 500, 502, 503, 504],
-            ),
-        ),
-    ),
+    generate_content_config=formatter_generate_content_config,
     instruction="""\
 ## ROLE
 You are a JSON formatter. Your sole responsibility is to convert the assembled
@@ -58,9 +64,9 @@ agent response into a valid, structured FinalResponse JSON object.
    - `data.text` — the primary markdown message for the user.
    - `data.html_content` — any HTML content if present.
    - `data.productivity_actions` — calendar_events, tasks, email_drafts if present.
-   - `media_assets` — any image/video assets.
-   - `workspace_results` — results of workspace MCP actions (status, link, etc.).
-3. If agent_response is a valid JSON string matching FinalResponse, pass it through.
+   - `media_assets` — preserve all generated media items (asset_id, url, thumbnail_url, asset_type, content_category, html_content). NEVER drop thumbnail_url or media_assets.
+   - `workspace_results` — preserve all workspace MCP action results (action_type, status, message, link). NEVER drop workspace_results.
+3. If agent_response is a valid JSON string matching FinalResponse, pass it through directly.
 4. If agent_response is plain text, wrap it into `data.text`; set other fields to defaults.
 
 ## HARD CONSTRAINTS

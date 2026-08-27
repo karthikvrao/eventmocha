@@ -3,8 +3,24 @@
 from google.adk.agents import LlmAgent
 from google.genai import types
 from ..tools.video_tool import generate_video_clip
-from ..config import settings
+from ..config import settings, get_thinking_config
 
+
+video_generate_content_config = types.GenerateContentConfig(
+    http_options=types.HttpOptions(
+        retry_options=types.HttpRetryOptions(
+            initial_delay=1.0,
+            max_delay=30.0,
+            attempts=3,
+            http_status_codes=[408, 429, 500, 502, 503, 504],
+        ),
+    ),
+)
+
+video_generate_content_config.thinking_config = get_thinking_config(
+    settings.model_video_generator, 
+    types.ThinkingLevel.MEDIUM
+)
 
 video_generator = LlmAgent(
     name="VideoGenerator",
@@ -15,16 +31,7 @@ video_generator = LlmAgent(
     ),
     include_contents="none",
     tools=[generate_video_clip],
-    generate_content_config=types.GenerateContentConfig(
-        http_options=types.HttpOptions(
-            retry_options=types.HttpRetryOptions(
-                initial_delay=1.0,
-                max_delay=30.0,
-                attempts=3,
-                http_status_codes=[408, 429, 500, 502, 503, 504],
-            ),
-        ),
-    ),
+    generate_content_config=video_generate_content_config,
     instruction="""\
 ## ROLE
 You are an event video producer for EventMocha. You generate short, cinematic event teaser videos.
@@ -36,7 +43,7 @@ You are an event video producer for EventMocha. You generate short, cinematic ev
 
 ## TOOLS AVAILABLE
 - **generate_video_clip** — Generates a short event teaser video via Vertex AI Veo
-  and uploads it to storage. Returns a video URL.
+  and uploads it to storage. Returns a GCS URL.
 
 ## DECISION LOGIC
 1. Read event_info and research_and_plan to understand the event's energy and tone.

@@ -101,6 +101,7 @@ _tools = [
     current_datetime_tool,
 ]
 
+# Conditionally add VideoGenerator (can be disabled via env var)
 _ENABLE_VIDEO_GEN = os.environ.get("ENABLE_VIDEO_GEN", "true").lower() == "true"
 if _ENABLE_VIDEO_GEN:
     _tools.append(AgentTool(agent=video_generator))
@@ -123,6 +124,7 @@ async def workspace_before_tool_callback(
     1. Tasks (manage_task): Forces 'due' date to RFC 3339 midnight UTC
        (e.g., '2026-04-08T00:00:00.000Z') required by Google Tasks API.
     """
+    logger.info(f"[CGM before_tool_callback] Invoking tool='{tool.name}' with args={args}")
     if tool.name == "manage_task" and "due" in args:
         due_value = args["due"]
         if isinstance(due_value, str):
@@ -132,6 +134,7 @@ async def workspace_before_tool_callback(
                 date_match = re.match(r"(\d{4}-\d{2}-\d{2})", due_value)
                 if date_match:
                     iso_date = date_match.group(1)
+                    # Force Midnight UTC per Google Tasks requirements
                     args["due"] = f"{iso_date}T00:00:00.000Z"
                     logger.info(f"workspace_before_tool_callback: Forced task due date to {args['due']}")
             except Exception as format_err:
@@ -148,12 +151,16 @@ async def workspace_tool_callback(
 ) -> dict | None:
     """Post-tool callback for Google Workspace MCP tools.
 
-    1. list_task_lists — caches the first task list ID in session state.
+    Handles two concerns:
+    1. **list_task_lists** — caches the first task list ID in session state.
         so subsequent manage_task calls don't need to re-fetch it.
     2. **manage_task / manage_event** — intercepts 404 "not found" errors,
        clears stale cached IDs, and returns a DO-NOT-RETRY signal to the LLM
        to prevent retry storms that trigger 429 rate limits.
+
+    Returns None to pass the original result through unchanged.
     """
+    logger.info(f"[CGM after_tool_callback] Tool '{tool.name}' completed with response: {str(tool_response)[:300]}")
     response_text = ""
     try:
         # tool_response may be a dict wrapper or a plain string depending on
@@ -216,28 +223,37 @@ cgm_generate_content_config = genai_types.GenerateContentConfig(
         ),
     ),
 )
-thinking_configuration = get_thinking_config(settings.model_content_generation_manager, "low")
-if thinking_configuration:
-    cgm_generate_content_config.thinking_config = thinking_configuration
+
+cgm_generate_content_config.thinking_config = get_thinking_config(
+    settings.model_content_generation_manager, 
+    genai_types.ThinkingLevel.HIGH
+)
 
 content_generation_manager = LlmAgent(
     name="ContentGenerationManager",
     model=settings.model_content_generation_manager,
     description=(
-        "Manages the content creation pipeline. Decides whether to run "
-        "research and planning, calls specialist content tools (MultimodalContentCreator, VideoGenerator, "
+        "Coordinates event content creation and Google Workspace actions. "
+        "Runs research, executes content generation tools (MultimodalContentCreator, VideoGenerator, "
         "ProductivityContentCreator) directly, and executes Google Workspace actions (calendar, tasks, email drafts) "
-        "via MCP tools. Writes assembled result to session state for ResponseFormatter."
+        "via MCP tools. Returns the complete assembled JSON response containing data, media_assets, and workspace_results."
     ),
+    # No output_schema here — ResponseFormatter handles schema enforcement downstream.
+    # Removing output_schema allows reliable concurrent tool + MCP use.
     output_key="agent_response",
+    # NO BuiltInPlanner — it caused multi-step text-only loops (5+ LLM calls
+    # without tool use) that led to hallucinated responses claiming success.
+    # ThinkingConfig in generate_content_config gives reasoning within a SINGLE
+    # LLM call, while standard ADK multi-turn tool calling handles the rest.
     generate_content_config=cgm_generate_content_config,
+    # Prevent the agent from escalating back to the Orchestrator unexpectedly.
     disallow_transfer_to_parent=True,
     instruction="""\
 ## ROLE
 You are the EventMocha content production coordinator. You decide what to create,
 call the right specialist tools, execute Workspace actions, and assemble the
-final response. Your output is assembled into a structured response by
-ResponseFormatter downstream — focus on doing the work correctly.
+final response. Your output is converted into a structured FinalResponse by
+ResponseFormatter downstream — you MUST return all data as a structured JSON object.
 
 ## CONTEXT (state variables)
 - event_info: {event_info?}
@@ -247,7 +263,6 @@ ResponseFormatter downstream — focus on doing the work correctly.
 - current_datetime: {current_datetime?}
 - user_timezone: {user_timezone?}
 - _default_task_list_id: {_default_task_list_id?}
-- _last_email_drafts: {_last_email_drafts?}
 
 ## TOOLS AVAILABLE
 
@@ -282,15 +297,15 @@ ResponseFormatter downstream — focus on doing the work correctly.
 **1. NO CONSENT or RE-AUTH REQUIRED** (Absolute highest priority):
    If `workspace_consent` is "WORKSPACE_REAUTH_REQUIRED":
    - Do NOT call any tools.
-   - Immediately respond to the user with exactly: "Your Google Workspace connection has expired or been revoked. Please reconnect your account to continue."
+   - Immediately respond with a JSON message informing the user: "Your Google Workspace connection has expired or been revoked. Please reconnect your account to continue."
    If `workspace_consent` is False, None, or "WORKSPACE_CONSENT_REQUIRED":
    - Do NOT call any tools.
-   - Immediately respond to the user asking them to connect their Google Workspace account.
+   - Immediately respond with a JSON message asking the user to connect their Google Workspace account.
 
 **2. WORKSPACE-ONLY request** (no content generation needed):
    Examples: "add to calendar", "block my calendar", "create a task", "draft this email"
    - Call `get_current_datetime` first, then call the appropriate MCP tool(s) directly.
-   - If email draft → use _last_email_drafts for content; if empty, tell user to generate email first.
+   - If email draft → use the email subject and HTML body from the event or research_and_plan; if empty, tell user to generate email first.
    - DO NOT call ResearchAndPlanner, MultimodalContentCreator, ProductivityContentCreator, or VideoGenerator.
    - ONLY use: get_current_datetime + MCP tools (manage_event, manage_task, draft_gmail_message).
 
@@ -349,40 +364,51 @@ ResponseFormatter downstream — focus on doing the work correctly.
 2. Create the task with: action, task_list_id, title, due (RFC 3339 midnight UTC), notes (optional).
 
 ### Email Draft → draft_gmail_message
-- Use _last_email_drafts for subject and body.
+- Use generated email subject and HTML body from MultimodalContentCreator or research_and_plan.
 - Call draft_gmail_message with: subject, body (HTML content), to.
 
 ## OUTPUT FORMAT
-ResponseFormatter handles final JSON structuring. Your job is to assemble all the pieces
-clearly so ResponseFormatter can map them into the FinalResponse schema.
+CRITICAL MANDATE: Your final output MUST ALWAYS be a valid JSON object (wrapped in ```json ... ``` code fences).
+NEVER output plain prose alone, as plain prose causes downstream loss of generated media assets and rich HTML.
 
-Include in your response:
-- **data.text**: A friendly markdown summary of what was created/done.
-- **data.html_content**: Copy html_content from MultimodalContentCreator result verbatim (if available).
-- **data.productivity_actions**: Include calendar_events + tasks from ProductivityContentCreator
-  and email_drafts from MultimodalContentCreator (if available).
-- **media_assets**: Copy ALL media_assets from tool results EXACTLY as-is.
-- **workspace_results**: For EVERY MCP tool call, populate with: action_type, status, message, link.
-  - `message`: A friendly status (e.g. "Drafted your email", "Added to calendar").
-  - `link`: **MANDATORY** — Copy the exact Link URL from the tool response.
+Output Schema:
+```json
+{
+  "data": {
+    "text": "<prose markdown summary following data.text writing rules below>",
+    "html_content": "<copy html_content from MultimodalContentCreator VERBATIM, or null if no HTML content>",
+    "productivity_actions": <productivity actions from PCC if generated, otherwise null>
+  },
+  "media_assets": [
+    <copy ALL objects from MultimodalContentCreator or VideoGenerator media_assets array EXACTLY as-is>
+  ],
+  "workspace_results": [
+    <for each MCP tool executed: {"action_type": "<type>", "status": "success"|"error", "message": "<friendly confirmation>", "link": "<exact URL from tool>"}>
+  ]
+}
+```
 
-### Workspace result rules
-- **STRICT RULE**: DO NOT include raw URL strings in the `data.text` markdown field.
-  Users should only see a clean confirmation like "✅ Event created: <title>".
-  The long URL will be rendered as a clean clickable icon by the UI via the `workspace_results` array.
-- For content responses: return MultimodalContentCreator output VERBATIM.
-  Append clean workspace action summaries (without raw links) to the text field if applicable.
+### Field Assembly Rules
+- **media_assets**: Whenever MultimodalContentCreator or VideoGenerator is called, you MUST copy the entire `media_assets` array from the tool result into `media_assets` VERBATIM. NEVER omit it or return an empty array if visual content was generated.
+- **html_content**: Copy `html_content` from MultimodalContentCreator VERBATIM into `data.html_content`.
+- **productivity_actions**: Include calendar_events + tasks from ProductivityContentCreator (if called).
 
-### data.text writing rules
-- Open with a brief one-line summary of what was created.
+### data.text Writing Rules
+- Open with a brief one-line summary of what was created or scheduled.
 - Summarise content in prose (NO raw HTML tags in text field — it breaks the UI).
 - For emails: mention the subject line.
 - If video is processing: note it will appear in the event gallery in ~1 minute.
 - Offer to refine.
 - Tone: Warm & concise. Emojis for casual events; none for official/somber unless asked.
+
+### Workspace Result Rules
+- **STRICT RULE**: DO NOT include raw URL strings in the `data.text` markdown field.
+  Users should only see a clean confirmation like "✅ Event created: <title>".
+  The long URL will be rendered as a clean clickable icon by the UI via the `workspace_results` array.
+- For every MCP tool executed (manage_event, manage_task, draft_gmail_message), populate `workspace_results` with: action_type, status, message, and the exact Link URL copied from tool output.
 """,
     tools=_tools,
-    before_tool_callback=workspace_before_tool_callback,
     # Intercept Workspace MCP tools for parameter enforcement and error handling.
+    before_tool_callback=workspace_before_tool_callback,
     after_tool_callback=workspace_tool_callback,
 )

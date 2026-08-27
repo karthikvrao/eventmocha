@@ -57,6 +57,7 @@ export interface ContentCard {
   public_url: string;
   thumbnail_url?: string;
   html_content?: string;
+  rich_content?: string;
   subject?: string;
   created_at: string;
 }

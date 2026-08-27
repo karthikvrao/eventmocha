@@ -34,6 +34,12 @@ export function CreateEventModal({ isOpen, onClose, onCreate, isCreating = false
   const [type, setType] = useState('Conference');
   const [description, setDescription] = useState('');
 
+  const resetForm = () => {
+    setName('');
+    setType('Conference');
+    setDescription('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await onCreate({ 
@@ -42,13 +48,18 @@ export function CreateEventModal({ isOpen, onClose, onCreate, isCreating = false
       description: description || undefined,
     });
     // Reset form after successful creation
-    setName('');
-    setType('Conference');
-    setDescription('');
+    resetForm();
+  };
+
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
+      resetForm();
+      onClose();
+    }
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent showCloseButton={false} className="sm:max-w-[480px] p-0 overflow-hidden border-neutral-800 bg-neutral-950 shadow-2xl rounded-3xl">
         {/* Custom Close Button */}
         <DialogClose
@@ -128,7 +139,10 @@ export function CreateEventModal({ isOpen, onClose, onCreate, isCreating = false
             <Button 
               type="button" 
               variant="outline" 
-              onClick={onClose}
+              onClick={() => {
+                resetForm();
+                onClose();
+              }}
               disabled={isCreating}
               className="h-11 flex-1 border-neutral-800 hover:bg-neutral-900 text-neutral-300 font-semibold rounded-xl text-sm"
             >

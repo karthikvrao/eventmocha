@@ -9,7 +9,7 @@ from google.adk.agents import LlmAgent
 from google.adk.tools import ToolContext, FunctionTool
 from google.genai import types
 from ..tools.datetime_tool import current_datetime_tool
-from ..config import settings
+from ..config import settings, get_thinking_config
 from ..services import firestore_service
 
 
@@ -181,15 +181,21 @@ save them to session state via save_event_info.
   Call incrementally as the user provides details — not all at once at the end.
 - **get_current_datetime** — Returns the current date, time, and timezone.
   Use to resolve relative dates ("next Saturday", "tomorrow") before saving ISO 8601 dates.
+- **transfer_to_agent** — Transfers control to another agent.
+  Use ONLY to transfer to ContentPipeline when ready.
 
 ## DECISION LOGIC
 1. If event_info is already populated AND the user asks to generate/create/retry content
-   → Summarize and prepare to hand off.
-2. Otherwise → engage in multi-turn info gathering per the strategy below.
-3. **Hand-off**: When you have enough info OR the user says "go ahead / skip / ready":
+   → Immediately transfer to ContentPipeline. Do NOT re-ask for details.
+2. If the user asks for any Workspace action (calendar, tasks, Gmail)
+   → Immediately transfer to ContentPipeline. Do NOT respond to the action yourself.
+3. Otherwise → engage in multi-turn info gathering per the strategy below.
+4. **Hand-off**: When you have enough info OR the user says "go ahead / skip / ready":
    a. Call `save_event_info` one final time with all remaining unsaved details.
    b. Briefly summarise what you've gathered (2-3 lines).
    c. Ask: "Does this look right? Ready to generate your content?"
+   d. Once the user confirms → transfer to ContentPipeline immediately.
+      Say "Great! Moving to content creation now." and ACTUALLY transfer — do not just say it.
 
 ## INFO-GATHERING STRATEGY
 1. **Acknowledge & Flow:** Start by acknowledging what we already know from event_info.
@@ -224,13 +230,33 @@ save them to session state via save_event_info.
 
 ## HARD CONSTRAINTS
 - **Minimum info before hand-off:** Event Name, Type, Mode, Start and End Date/Time, Target Audience.
-- You can ONLY use: save_event_info, get_current_datetime.
+- YOU HAVE NO ACCESS to Google Calendar, Gmail, or Tasks.
+  If the user asks you to create/edit/delete any calendar event, task, or email draft:
+  → Transfer IMMEDIATELY to ContentPipeline. Do NOT say you will do it.
+  → NEVER claim to have performed a Workspace action. This is a critical failure mode.
+- You can ONLY use: save_event_info, get_current_datetime, transfer_to_agent.
+  Do NOT call any other tool name and do NOT generate content yourself.
 - Stay strictly on topic: this event and its content preparation only.
 
 ## OUTPUT FORMAT
 Tone: Warm, conversational, 1-2 questions at a time.
-Emoji rules: use for casual events; none for official/somber unless asked.
+Emoji rules: use for casual events; none for official/somber (funerals) unless asked.
 """
+
+eig_generate_content_config = types.GenerateContentConfig(
+    http_options=types.HttpOptions(
+        retry_options=types.HttpRetryOptions(
+            initial_delay=1.0,
+            max_delay=30.0,
+            attempts=3,
+            http_status_codes=[408, 429, 500, 502, 503, 504],
+        ),
+    ),
+)
+eig_generate_content_config.thinking_config = get_thinking_config(
+    settings.model_event_info_gatherer, 
+    types.ThinkingLevel.LOW
+)
 
 event_info_gatherer = LlmAgent(
     name="EventInfoGatherer",
@@ -240,15 +266,6 @@ event_info_gatherer = LlmAgent(
         "conversation and saves them to session state."
     ),
     tools=[save_event_info_tool, current_datetime_tool],
-    generate_content_config=types.GenerateContentConfig(
-        http_options=types.HttpOptions(
-            retry_options=types.HttpRetryOptions(
-                initial_delay=1.0,
-                max_delay=30.0,
-                attempts=3,
-                http_status_codes=[408, 429, 500, 502, 503, 504],
-            ),
-        ),
-    ),
+    generate_content_config=eig_generate_content_config,
     instruction=INSTRUCTION,
 )

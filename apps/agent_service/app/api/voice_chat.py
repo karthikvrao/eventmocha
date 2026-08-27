@@ -457,6 +457,8 @@ async def voice_chat_websocket(
         task_upstream.cancel()
         task_downstream.cancel()
         task_token_refresh.cancel()
+
+        # Wait for all tasks to acknowledge cancellation
         await asyncio.gather(task_upstream, task_downstream, task_token_refresh, return_exceptions=True)
 
         # Always close the queue to signal run_live() to stop, even if exceptions occurred.

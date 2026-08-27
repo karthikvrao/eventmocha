@@ -15,10 +15,12 @@ from google.adk.tools.google_search_tool import GoogleSearchTool
 from ..tools.datetime_tool import current_datetime_tool
 from ..config import settings, get_thinking_config
 
-research_planner_instance = None
-thinking_configuration = get_thinking_config(settings.model_research_and_planner, "medium")
-if thinking_configuration:
-    research_planner_instance = BuiltInPlanner(thinking_config=thinking_configuration)
+research_planner_instance = BuiltInPlanner(
+    thinking_config=get_thinking_config(
+        settings.model_research_and_planner, 
+        types.ThinkingLevel.MEDIUM
+    )
+)
 
 research_and_planner = LlmAgent(
     name="ResearchAndPlanner",
@@ -79,23 +81,25 @@ Based on your research and incorporating event_info and user_instructions, produ
    (e.g. "Instagram carousel – high engagement for tech events")
    - Tag each format with `[REQUIRES_IMAGE]` or `[TEXT_ONLY]`.
 3. **Image generation prompt** for each `[REQUIRES_IMAGE]` format:
-   - Write a complete, detailed prompt that can be used directly to produce an image.
-   - Expand the following keywords into a single, high-fidelity, descriptive prompt. Every single keyword MUST be included:
-     subject, action, location, camera_control, lighting, style
-   - Example: "A vibrant 1:1 social media graphic showing [subject] at [location], [action], shot from [camera_control], with [lighting], in [style] style"
+   - Write a complete, detailed prompt that the image generator can use VERBATIM to produce a native image.
+   - Expand the following visual elements into a single, high-fidelity, descriptive prompt. Every single keyword MUST be covered:
+     subject, action, location/setting, camera composition, lighting, and style.
+   - Example prompt: "A vibrant 1:1 social media graphic showing a joyful crowd at a fancy club celebrating with golden confetti and warm glowing fairy lights, wide angle, cinematic lighting, modern festive photographic style"
+   - Do NOT output literal bracket placeholders (e.g. `[subject]`, `[location]`, `[action]`) in the prompt text. Write natural descriptive sentences.
    - Include the recommended aspect ratio (1:1 or 4:5 for social media, 16:9 for email banners, 2:3 for posters).
 4. **Priority order** for content creation and rationale.
-5. **Productivity items** (ONLY if the user explicitly requested calendar events, tasks, or reminders; otherwise OMIT this section):
+5. **Productivity items** (ONLY if the user explicitly requested calendar events, tasks, or reminders in their input or user_instructions; otherwise, OMIT this section entirely):
    - Calendar event details: title, suggested date/time, location, timezone.
    - Task/reminder details: title, suggested due date, actionable notes.
    - Ensure all dates use ISO 8601 format (YYYY-MM-DDTHH:MM:SS).
 
 ## HARD CONSTRAINTS
-- Be concise and action-oriented.
+- Be concise and action-oriented. The plan is consumed directly by a multimodal image generation agent.
 - Every `[REQUIRES_IMAGE]` format MUST have a corresponding image generation prompt.
 - Focus on the event domain — do not include generic marketing advice.
-- NEVER invent event details not present in event_info.
-- NEVER suggest or plan productivity items (calendar events, tasks) unless explicitly requested.
+- Strictly ground all details in `event_info`. Do NOT invent, assume, or hallucinate host names, speakers,venue locations or other event details not present in `event_info`.
+- Do NOT output literal bracket placeholders (e.g. `[subject]`, `[location]`, `[action]`) in image prompts.
+- NEVER suggest or plan productivity items (calendar events, tasks) unless the user explicitly requested them in their message.
 """,
     output_key="research_and_plan",
 )

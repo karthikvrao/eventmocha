@@ -17,7 +17,7 @@ from google.adk.agents import LlmAgent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models import LlmResponse, LlmRequest, Gemini
 from google.genai import Client, types as genai_types
-from ..config import settings
+from ..config import settings, get_thinking_config
 
 from app.services.firestore_service import (
     save_media_asset,
@@ -68,37 +68,54 @@ async def generate_single_image(
     model_name: str,
     safety_settings: Optional[List[genai_types.SafetySetting]] = None,
 ) -> Optional[bytes]:
-    """Generate a single image programmatically using the Google GenAI Client."""
-    try:
-        logger.info(f"Generating image programmatically for prompt: {prompt_text}")
-        response = await asyncio.to_thread(
-            genai_client.models.generate_content,
-            model=model_name,
-            contents=f"Generate a high-quality visual representation based on this description: {prompt_text}",
-            config=genai_types.GenerateContentConfig(
+    """Generate a single image programmatically using the Google GenAI Client with backoff retry."""
+    thinking_config = get_thinking_config(model_name, genai_types.ThinkingLevel.HIGH)
+    max_attempts = 3
+
+    for attempt in range(max_attempts):
+        try:
+            logger.info(f"Generating image programmatically (attempt {attempt + 1}/{max_attempts}) for prompt: {prompt_text[:60]}...")
+            generate_content_config = genai_types.GenerateContentConfig(
                 response_modalities=[genai_types.Modality.IMAGE],
                 safety_settings=safety_settings,
                 automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
+                thinking_config=thinking_config,
                 http_options=genai_types.HttpOptions(
                     retry_options=genai_types.HttpRetryOptions(
-                        initial_delay=1.0,
+                        initial_delay=3.0,
                         max_delay=30.0,
                         attempts=3,
                         http_status_codes=[408, 429, 500, 502, 503, 504],
                     )
                 ),
             )
-        )
-        if response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
-            for content_part in response.candidates[0].content.parts:
-                if content_part.inline_data and content_part.inline_data.data:
-                    logger.info(f"Successfully generated image of size {len(content_part.inline_data.data)} bytes for prompt: {prompt_text[:50]}...")
-                    return content_part.inline_data.data
-        logger.warning(f"No image bytes returned in response for prompt: {prompt_text[:50]}...")
-        return None
-    except Exception as image_err:
-        logger.error(f"Error generating image for prompt '{prompt_text[:50]}...': {image_err}", exc_info=True)
-        return None
+            response = await asyncio.to_thread(
+                genai_client.models.generate_content,
+                model=model_name,
+                contents=(
+                    f"Generate a high-quality visual representation strictly based on this description: {prompt_text}. "
+                    f"Do NOT invent, assume, or overlay any unmentioned info like host names, venue locations, text overlays, or arbitrary dates."
+                ),
+                config=generate_content_config,
+            )
+            if response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
+                for content_part in response.candidates[0].content.parts:
+                    if content_part.inline_data and content_part.inline_data.data:
+                        logger.info(f"Successfully generated image of size {len(content_part.inline_data.data)} bytes for prompt: {prompt_text[:50]}...")
+                        return content_part.inline_data.data
+            logger.warning(f"No image bytes returned in response for prompt: {prompt_text[:50]}...")
+            return None
+        except Exception as image_err:
+            err_str = str(image_err)
+            is_rate_limit = "429" in err_str or "RESOURCE_EXHAUSTED" in err_str
+            if is_rate_limit and attempt < max_attempts - 1:
+                backoff_sec = (2 ** attempt) * 4.0 + 1.0  # 5.0s, 9.0s
+                logger.warning(f"Image generation 429 rate limit hit. Backing off for {backoff_sec:.1f}s before retry. Error: {image_err}")
+                await asyncio.sleep(backoff_sec)
+                continue
+            logger.error(f"Error generating image for prompt '{prompt_text[:50]}...': {image_err}", exc_info=True)
+            return None
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +140,7 @@ async def process_generated_images_callback(
         return None
 
     raw_html = "\n\n".join(text_chunks).strip()
-    logger.info(f"process_generated_images_callback: raw_html length={len(raw_html)}. Content:\n{raw_html}")
+    logger.info(f"process_generated_images_callback: raw_html length={len(raw_html)}. Content:\n{raw_html[:100]}")
 
     # 2. Context from session state
     session_id = callback_context.session.id if callback_context.session else "unknown_session"
@@ -152,17 +169,22 @@ async def process_generated_images_callback(
     extracted_prompts = extracted_prompts[:MAX_IMAGES_PER_CALL]
     logger.info(f"Extracted {len(extracted_prompts)} image prompt(s) from placeholders: {extracted_prompts}")
 
-    # 4. Generate images in parallel
+    # 4. Generate images concurrently with staggered 3.0s delay to prevent quota exhaustion
     binary_images: List[bytes] = []
     if extracted_prompts:
-        generation_tasks = [
-            generate_single_image(
-                prompt_item,
+        async def delayed_generate(prompt_text: str, delay_seconds: float) -> Optional[bytes]:
+            if delay_seconds > 0:
+                await asyncio.sleep(delay_seconds)
+            return await generate_single_image(
+                prompt_text,
                 mcc_model.api_client,
                 settings.model_image_generation,
                 SAFETY_SETTINGS,
             )
-            for prompt_item in extracted_prompts
+
+        generation_tasks = [
+            delayed_generate(prompt_item, index * 3.0)
+            for index, prompt_item in enumerate(extracted_prompts)
         ]
         task_results = await asyncio.gather(*generation_tasks)
         binary_images = [image_bytes for image_bytes in task_results if image_bytes is not None]
@@ -270,6 +292,7 @@ async def process_generated_images_callback(
         media_assets_info.append({
             "asset_id": asset_id,
             "url": primary_image["public_url"] if primary_image else None,
+            "thumbnail_url": primary_image["thumbnail_url"] if primary_image else None,
             "asset_type": "image" if primary_image else "document",
             "mime_type": "image/jpeg" if primary_image else "text/html",
             "title": clean_title,
@@ -299,6 +322,7 @@ async def process_generated_images_callback(
         media_assets_info.append({
             "asset_id": asset_id,
             "url": media_item["public_url"],
+            "thumbnail_url": media_item["thumbnail_url"],
             "asset_type": "image",
             "title": f"Generated Image {index + 1}",
             "content_category": "poster",
@@ -311,10 +335,6 @@ async def process_generated_images_callback(
     refreshed_articles = extract_articles(final_processed_html)
     email_drafts = extract_email_drafts(refreshed_articles)
     summary_text = build_markdown_summary(refreshed_articles, final_processed_html)
-
-    # CRITICAL: Save email drafts to state so ContentGenerationManager
-    # can pick them up and call create_draft for each one.
-    callback_context.state["_last_email_drafts"] = email_drafts
 
     structured_response = {
         "status": "success",
@@ -340,7 +360,7 @@ async def log_mcc_request_config(
     logger.info(f"MCC before_model_callback: llm_request.model={llm_request.model}")
     logger.info(f"MCC before_model_callback: response_modalities={llm_request.config.response_modalities if llm_request.config else None}")
     logger.info(f"MCC before_model_callback: tools={llm_request.config.tools if llm_request.config else None}")
-    logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction if llm_request.config else None}")
+    logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction[:100] if llm_request.config else None}")
     
     if llm_request.contents:
         for idx, content in enumerate(llm_request.contents):
@@ -351,6 +371,22 @@ async def log_mcc_request_config(
 
 # Create explicit model instance with Vertex AI client override
 mcc_model = Gemini(model=settings.model_multimodal_content_creator)
+mcc_model.api_client = Client(
+    vertexai=True,
+    project=settings.google_cloud_project,
+    location=settings.google_cloud_location,
+)
+
+mcc_generate_content_config = genai_types.GenerateContentConfig(
+    response_modalities=[genai_types.Modality.TEXT],
+    automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
+    safety_settings=SAFETY_SETTINGS,
+)
+
+mcc_generate_content_config.thinking_config = get_thinking_config(
+    settings.model_multimodal_content_creator, 
+    genai_types.ThinkingLevel.MEDIUM
+)
 
 multimodal_content_creator = LlmAgent(
     name="MultimodalContentCreator",
@@ -367,11 +403,7 @@ multimodal_content_creator = LlmAgent(
     # CRITICAL: enable native image generation + retry on rate-limit (429)
     # NOTE: No FunctionTools here — Gemini rejects tools alongside IMAGE response_modalities.
     # Date context flows in via {current_datetime?} session state variable instead.
-    generate_content_config=genai_types.GenerateContentConfig(
-        response_modalities=[genai_types.Modality.TEXT],
-        automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
-        safety_settings=SAFETY_SETTINGS,
-    ),
+    generate_content_config=mcc_generate_content_config,
     instruction="""\
 ## ROLE
 You are an expert event content creator and copywriter.
