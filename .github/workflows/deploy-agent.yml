@@ -1,0 +1,53 @@
+name: Deploy Agent Service
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/agent_service/**'
+      - 'packages/**'
+      - '.github/workflows/deploy-agent.yml'
+  workflow_dispatch:
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: asia-south1
+
+jobs:
+  deploy-agent-service:
+    name: Deploy Agent Service to Cloud Run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.EM_DEPLOYER_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy eventmocha-agent-service \
+            --source apps/agent_service \
+            --project $PROJECT_ID \
+            --region $REGION \
+            --service-account ${{ secrets.EM_AGENT_SVC_SA }} \
+            --allow-unauthenticated \
+            --set-env-vars "RUNTIME_ENV=production,\
+            GOOGLE_CLOUD_PROJECT=${{ secrets.GCP_PROJECT_ID }},\
+            GOOGLE_CLOUD_LOCATION=global,\
+            VOICE_MODE_ENABLED=true,\
+            GOOGLE_CLOUD_VOICE_MODEL_LOCATION=${{ secrets.GOOGLE_CLOUD_VOICE_MODEL_LOCATION || 'europe-west8' }},\
+            GOOGLE_GENAI_USE_VERTEXAI=TRUE,\
+            GCS_BUCKET_NAME=${{ secrets.GCS_BUCKET_NAME }},\
+            FIREBASE_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }},\
+            AGENT_ENGINE_ID=${{ secrets.AGENT_ENGINE_ID }},\
+            AGENT_ENGINE_LOCATION=${{ secrets.AGENT_ENGINE_LOCATION || 'asia-south1' }},\
+            WORKSPACE_MCP_URL=${{ secrets.WORKSPACE_MCP_URL }},\
+            WORKSPACE_REDIRECT_URI=${{ secrets.WORKSPACE_REDIRECT_URI }},\
+            FRONTEND_ORIGIN=${{ secrets.FRONTEND_ORIGIN }},\
+            GOOGLE_OAUTH_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_CLIENT_ID }},\
+            GOOGLE_OAUTH_CLIENT_SECRET=${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }},\
+            TOKEN_ENCRYPTION_KEY=${{ secrets.TOKEN_ENCRYPTION_KEY }},\
+            ENABLE_VIDEO_GEN=true"

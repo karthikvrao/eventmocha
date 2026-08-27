@@ -13,8 +13,7 @@ environment_file_path = os.path.join(os.path.dirname(__file__), ".env")
 class Settings(BaseSettings):
     """Central application and cloud configuration settings."""
     google_cloud_project: str = "eventmocha-dev"
-    google_cloud_location: str = "asia-south1"
-    agent_engine_location: str | None = None
+    google_cloud_location: str = "global"
     # Separate location for the audio/Live API model. Defaults to google_cloud_location.
     # Useful when GOOGLE_CLOUD_LOCATION=global (for gemini-3.x image models) but the
     # Live API audio model (gemini-live-*) is only available in specific regions.
@@ -27,8 +26,19 @@ class Settings(BaseSettings):
     # to enable VertexAiSessionService for persistent session storage.
     # Create one via: vertexai.Client().agent_engines.create()
     agent_engine_id: str = ""
+    agent_engine_location: str | None = None
     google_application_credentials: str | None = None
     
+    # Google Workspace MCP & OAuth Configuration
+    workspace_mcp_url: str = "http://localhost:8080/mcp"
+    workspace_mcp_tools: str = "manage_event,manage_task,draft_gmail_message,list_task_lists"
+    workspace_redirect_uri: str = "http://localhost:8000/api/auth/workspace/callback"
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    token_encryption_key: str = ""
+    frontend_origin: str = "http://localhost:5173"
+    enable_video_gen: bool = True
+
     # OAuth environment configuration for Google Workspace
     oauthlib_relax_token_scope: str = "1"
     oauthlib_insecure_transport: str | None = None

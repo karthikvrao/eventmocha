@@ -3,10 +3,11 @@
 Provides Fernet encryption using the TOKEN_ENCRYPTION_KEY environment variable.
 """
 
-import os
 import logging
 from typing import Optional
 from cryptography.fernet import Fernet
+
+from ..config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -14,14 +15,14 @@ _ENCRYPTION_KEY: Optional[bytes] = None
 
 
 def get_fernet() -> Fernet:
-    """Lazily initialises the Fernet cipher from TOKEN_ENCRYPTION_KEY env var."""
+    """Lazily initialises the Fernet cipher from settings.token_encryption_key."""
     global _ENCRYPTION_KEY
     if _ENCRYPTION_KEY is None:
-        key = os.environ.get("TOKEN_ENCRYPTION_KEY", "")
+        key = settings.token_encryption_key
         if not key:
-            # Note: Production deployments should ensure this is set via Secret Manager
+            # Note: Production deployments should ensure this is set via Secret Manager or environment
             raise RuntimeError(
-                "TOKEN_ENCRYPTION_KEY env var is required for encryption. "
+                "TOKEN_ENCRYPTION_KEY is required for encryption. "
                 "Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
             )
         _ENCRYPTION_KEY = key.encode()

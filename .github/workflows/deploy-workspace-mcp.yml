@@ -1,0 +1,56 @@
+name: Deploy Workspace MCP
+
+on:
+  workflow_dispatch:  # Manual trigger only — deploy when ready
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: asia-south1
+
+jobs:
+  deploy-workspace-mcp:
+    name: Deploy Workspace MCP to Cloud Run
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.EM_DEPLOYER_SA_KEY }}
+
+      - name: Setup Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push container image
+        run: |
+          gcloud builds submit \
+            --tag gcr.io/$PROJECT_ID/workspace-mcp \
+            ./infra/workspace-mcp/
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy workspace-mcp \
+            --image gcr.io/$PROJECT_ID/workspace-mcp \
+            --region $REGION \
+            --service-account ${{ secrets.EM_MCP_SVC_SA || format('eventmocha-workspace-mcp-sa@{0}.iam.gserviceaccount.com', secrets.GCP_PROJECT_ID) }} \
+            --no-allow-unauthenticated \
+            --set-env-vars "MCP_ENABLE_OAUTH21=true,EXTERNAL_OAUTH21_PROVIDER=true,WORKSPACE_MCP_STATELESS_MODE=true,OAUTHLIB_INSECURE_TRANSPORT=0" \
+            --set-secrets "GOOGLE_OAUTH_CLIENT_ID=GOOGLE_OAUTH_CLIENT_ID:latest,GOOGLE_OAUTH_CLIENT_SECRET=GOOGLE_OAUTH_CLIENT_SECRET:latest" \
+            --min-instances 0 \
+            --max-instances 3
+
+      - name: Grant invoker access to agent service
+        run: |
+          gcloud run services add-iam-policy-binding workspace-mcp \
+            --region $REGION \
+            --member="serviceAccount:${{ secrets.EM_AGENT_SVC_SA }}" \
+            --role="roles/run.invoker"
+
+      - name: Get service URL
+        run: |
+          URL=$(gcloud run services describe workspace-mcp --region $REGION --format='value(status.url)')
+          echo "Workspace MCP deployed at: $URL"
+          echo "WORKSPACE_MCP_URL=$URL" >> $GITHUB_ENV

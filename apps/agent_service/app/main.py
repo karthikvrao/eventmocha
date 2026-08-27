@@ -54,7 +54,7 @@ app = FastAPI(
 # CORS configuration
 allowed_origins_list = (
     ["*"] if settings.runtime_env == "local"
-    else [os.environ.get("FRONTEND_ORIGIN", "https://eventmocha.com")]
+    else [settings.frontend_origin]
 )
 app.add_middleware(
     CORSMiddleware,

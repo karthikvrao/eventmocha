@@ -23,14 +23,16 @@ from typing import Dict
 
 from google.adk.agents.readonly_context import ReadonlyContext
 
+from ..config import settings
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# MCP tool names — driven by env var, shared with McpToolset's tool_filter
+# MCP tool names — driven by Settings, shared with McpToolset's tool_filter
 # ---------------------------------------------------------------------------
-# Filter out empty strings to handle trailing commas or empty env var
+# Filter out empty strings to handle trailing commas or empty settings
 WORKSPACE_MCP_TOOLS: list[str] = [
-    tool_name.strip() for tool_name in os.environ.get("WORKSPACE_MCP_TOOLS", "").split(",")
+    tool_name.strip() for tool_name in settings.workspace_mcp_tools.split(",")
     if tool_name.strip()
 ]
 

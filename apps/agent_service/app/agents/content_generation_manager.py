@@ -65,7 +65,7 @@ class WorkspaceMcpToolset(McpToolset):
 # McpToolset — connects to workspace-mcp if WORKSPACE_MCP_URL is configured
 # ---------------------------------------------------------------------------
 workspace_mcp_toolset_instance = None
-workspace_mcp_url = os.environ.get("WORKSPACE_MCP_URL", "")
+workspace_mcp_url = settings.workspace_mcp_url
 
 if workspace_mcp_url and WORKSPACE_MCP_TOOLS:
     try:
@@ -101,9 +101,8 @@ _tools = [
     current_datetime_tool,
 ]
 
-# Conditionally add VideoGenerator (can be disabled via env var)
-_ENABLE_VIDEO_GEN = os.environ.get("ENABLE_VIDEO_GEN", "true").lower() == "true"
-if _ENABLE_VIDEO_GEN:
+# Conditionally add VideoGenerator (can be disabled via settings)
+if settings.enable_video_gen:
     _tools.append(AgentTool(agent=video_generator))
 
 if workspace_mcp_toolset_instance is not None:

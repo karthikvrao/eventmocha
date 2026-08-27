@@ -32,6 +32,7 @@ from ..services.token_service import (
     has_workspace_consent,
     revoke_workspace_consent,
 )
+from ..config import settings
 from ..services.encryption_utility import encrypt_data, decrypt_data
 from .auth import get_current_user
 
@@ -40,8 +41,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["workspace-auth"])
 
 # The frontend origin for postMessage — prevents leaking auth signals
-# to arbitrary third-party windows. Defaults to Vite dev server.
-_FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "http://localhost:5173")
+# to arbitrary third-party windows. Defaults to settings.frontend_origin.
+_FRONTEND_ORIGIN = settings.frontend_origin
 
 
 def _get_oauth_client_config() -> dict:

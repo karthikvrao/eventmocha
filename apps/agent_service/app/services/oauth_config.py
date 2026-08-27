@@ -5,8 +5,8 @@ for the Workspace consent flow. Credentials come from Secret Manager
 (production) or .env (local dev).
 """
 
-import os
 import logging
+from ..config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -26,28 +26,19 @@ WORKSPACE_SCOPES = [
 # ---------------------------------------------------------------------------
 # OAuth Client Credentials
 # ---------------------------------------------------------------------------
-# In production these come from Secret Manager (mounted as env vars by Cloud Run).
-# In local dev they come from .env.
 def get_oauth_client_id() -> str:
-    """Returns the OAuth client ID from environment."""
-    return os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
+    """Returns the OAuth client ID from settings."""
+    return settings.google_oauth_client_id
 
 
 def get_oauth_client_secret() -> str:
-    """Returns the OAuth client secret from environment."""
-    return os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
+    """Returns the OAuth client secret from settings."""
+    return settings.google_oauth_client_secret
 
 
 # ---------------------------------------------------------------------------
-# Redirect URI — dynamic based on env
+# Redirect URI — dynamic based on env / settings
 # ---------------------------------------------------------------------------
 def get_redirect_uri() -> str:
-    """Returns the OAuth redirect URI.
-
-    Local dev:   http://localhost:8000/api/auth/workspace/callback
-    Production:  https://<cloud-run-url>/api/auth/workspace/callback
-    """
-    return os.environ.get(
-        "WORKSPACE_REDIRECT_URI",
-        "http://localhost:8000/api/auth/workspace/callback",
-    )
+    """Returns the OAuth redirect URI from settings."""
+    return settings.workspace_redirect_uri
