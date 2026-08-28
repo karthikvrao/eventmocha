@@ -9,7 +9,7 @@ import {
   Video,
   FileText,
   ImageIcon,
-  Plus,
+  // Plus,
   Mic,
   MicOff,
 } from 'lucide-react';
@@ -204,7 +204,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 <Sparkles className="h-4 w-4 text-amber-400" />
                 <Circle className="absolute -top-1 -right-1 h-2 w-2 fill-amber-400 text-amber-400 animate-pulse" />
               </div>
-              <h2 className="text-sm font-bold tracking-tight text-neutral-100">AI Assistant</h2>
+              <h2 className="text-sm font-bold tracking-tight text-neutral-100">EM Agent</h2>
             </div>
           ) : (
             <div className="mx-auto mt-2">
@@ -215,7 +215,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   </div>
                 </TooltipTrigger>
                 <TooltipContent side="left" className="bg-neutral-900 border-neutral-800 text-xs font-medium">
-                  AI Assistant
+                  EM Agent
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -395,9 +395,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   onKeyDown={handleKeyDown}
                   disabled={!connected}
                   rows={1}
-                  className="pl-20 pr-12 min-h-[44px] max-h-32 py-3 bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 transition-all rounded-xl text-sm resize-none custom-scrollbar"
+                  className="pl-12 pr-12 min-h-[44px] max-h-32 py-3 bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 transition-all rounded-xl text-sm resize-none custom-scrollbar"
                 />
 
+                {/* Upload attachments button reserved for future enablement
                 <div 
                   className="absolute left-1 bottom-1.5 z-30"
                   onClick={(clickEvent) => {
@@ -422,9 +423,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </TooltipContent>
                   </Tooltip>
                 </div>
+                */}
 
                 {toggleAudioMode && (
-                  <div className="absolute left-10 bottom-1.5 z-30">
+                  <div className="absolute left-1.5 bottom-1.5 z-30">
                     <VoiceModeButton
                       isActive={isAudioActive}
                       isConnecting={isAudioConnecting}

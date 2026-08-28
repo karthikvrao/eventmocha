@@ -39,7 +39,7 @@ async def generate_video_clip(
 
         # Start video generation
         operation = client.models.generate_videos(
-            model="veo-3.1-fast-generate-001",
+            model=settings.model_video_generation,
             prompt=prompt,
             config=types.GenerateVideosConfig(
                 aspect_ratio=VIDEO_ASPECT_RATIO,

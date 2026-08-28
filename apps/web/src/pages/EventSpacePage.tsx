@@ -443,7 +443,7 @@ export default function EventSpacePage() {
                   </div>
                   <div className="space-y-2 px-6">
                     <p className="text-sm md:text-base text-white/30 max-w-sm leading-relaxed font-medium">
-                      All generated content, drafts, and assets are organized below. Use the AI Assistant to refine or create more.
+                      All generated content, drafts, and assets are organized below. Use the EM Agent to refine or create more.
                     </p>
                   </div>
                 </div>
@@ -452,7 +452,7 @@ export default function EventSpacePage() {
           </div>
         </main>
 
-        {/* Right AI Assistant Panel */}
+        {/* Right EM Agent Panel */}
         <AiAssistantPanel 
           isCollapsed={rightSidebarCollapsed}
           width={rightSidebarWidth}
@@ -497,7 +497,7 @@ export default function EventSpacePage() {
                   "text-[10px] text-neutral-400 opacity-80",
                   audioTranscript.role === 'user' ? "mr-1 text-right" : "ml-1"
                 )}>
-                  {audioTranscript.role === 'user' ? 'You • Speaking...' : 'Assistant • Transcribing...'}
+                  {audioTranscript.role === 'user' ? 'You • Speaking...' : 'EM Agent • Transcribing...'}
                 </span>
               </div>
             )}

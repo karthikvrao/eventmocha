@@ -1,20 +1,20 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router';
 import { signInWithPopup } from 'firebase/auth';
-// import { signInWithEmailAndPassword } from 'firebase/auth';
+import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { Logo } from '../components/brand/Logo';
 import { Button } from '../components/ui/button';
-// import { Input } from '../components/ui/input';
-// import { Label } from '../components/ui/label';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
 import { FileText, Image as ImageIcon, Mic } from 'lucide-react';
-// import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 
 export default function SignInPage() {
   // Email/Password sign in state (reserved for future enablement)
-  // const [email, setEmail] = useState('');
-  // const [password, setPassword] = useState('');
-  // const [showPassword, setShowPassword] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   
@@ -22,19 +22,19 @@ export default function SignInPage() {
   const [searchParams] = useSearchParams();
   const next = searchParams.get('next') || '/events';
 
-  // const handleEmailSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
-  //   e.preventDefault();
-  //   setLoading(true);
-  //   setError(null);
-  //   try {
-  //     await signInWithEmailAndPassword(auth, email, password);
-  //     navigate(next);
-  //   } catch (err: any) {
-  //     setError(err.message || 'Failed to sign in');
-  //   } finally {
-  //     setLoading(false);
-  //   }
-  // };
+  const handleEmailSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      navigate(next);
+    } catch (err: any) {
+      setError(err.message || 'Failed to sign in');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setLoading(true);
@@ -121,7 +121,7 @@ export default function SignInPage() {
                 {loading ? "Signing in..." : "Continue with Google"}
               </Button>
 
-              {/* Reserved for Email/Password sign in
+              {/* Reserved for Email/Password sign in */}
               <div className="relative my-4">
                 <div className="absolute inset-0 flex items-center">
                   <span className="w-full border-t border-neutral-800"></span>
@@ -160,7 +160,7 @@ export default function SignInPage() {
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-200"
                       onClick={() => setShowPassword(!showPassword)}
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showPassword ? <EyeOff className="h-4 w-4 cursor-pointer" /> : <Eye className="h-4 w-4 cursor-pointer" />}
                     </button>
                   </div>
                 </div>
@@ -169,7 +169,7 @@ export default function SignInPage() {
                   {loading ? 'Signing in...' : 'Sign in to Account'}
                 </Button>
               </form>
-              */}
+              {/* End reserverd markup */}
 
               <div className="text-center text-xs text-neutral-400 pt-6">
                 Don't have an account?{" "}
