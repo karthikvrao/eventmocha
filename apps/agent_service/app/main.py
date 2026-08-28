@@ -52,13 +52,25 @@ app = FastAPI(
 )
 
 # CORS configuration
-allowed_origins_list = (
-    ["*"] if settings.runtime_env == "local"
-    else [settings.frontend_origin]
-)
+def get_allowed_origins() -> list[str]:
+    if settings.runtime_env == "local":
+        return ["*"]
+
+    origins = set()
+    for origin in settings.frontend_origin.split(","):
+        cleaned_origin = origin.strip().rstrip("/")
+        if cleaned_origin:
+            origins.add(cleaned_origin)
+
+    if settings.google_cloud_project:
+        origins.add(f"https://{settings.google_cloud_project}.web.app")
+        origins.add(f"https://{settings.google_cloud_project}.firebaseapp.com")
+
+    return list(origins)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=allowed_origins_list,
+    allow_origins=get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
