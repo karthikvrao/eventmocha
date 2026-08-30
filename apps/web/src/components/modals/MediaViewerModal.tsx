@@ -28,6 +28,10 @@ export interface MediaItem {
   resolution?: string;
   isFavorite?: boolean;
   isSelected?: boolean;
+  version?: number;
+  root_asset_id?: string;
+  revision_notes?: string;
+  versions?: MediaItem[];
 }
 
 interface MediaViewerModalProps {
@@ -36,6 +40,7 @@ interface MediaViewerModalProps {
   items: MediaItem[];
   currentIndex: number;
   onIndexChange: (index: number) => void;
+  onSelectVersion?: (versionItem: MediaItem) => void;
   onFavorite?: (id: string) => void;
   onSelect?: (id: string) => void;
   onCopy?: (id: string) => void;
@@ -48,13 +53,24 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
   items,
   currentIndex,
   onIndexChange,
+  onSelectVersion,
   onFavorite,
   onSelect,
   onCopy,
   onDownload,
 }) => {
   const activeItem = items[currentIndex];
+  const [selectedVersionOverride, setSelectedVersionOverride] = React.useState<MediaItem | null>(null);
   const filmstripRef = useRef<HTMLDivElement>(null);
+
+  // Reset selected version override when switching between distinct items
+  useEffect(() => {
+    setSelectedVersionOverride(null);
+  }, [currentIndex]);
+
+  const displayItem = (selectedVersionOverride && (selectedVersionOverride.root_asset_id || selectedVersionOverride.id) === (activeItem?.root_asset_id || activeItem?.id))
+    ? selectedVersionOverride
+    : activeItem;
 
   useEffect(() => {
     if (isOpen && filmstripRef.current) {
@@ -87,7 +103,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, handlePrevious, handleNext]);
 
-  if (!isOpen || !activeItem) return null;
+  if (!isOpen || !displayItem) return null;
 
   return (
     <TooltipProvider delay={0}>
@@ -95,21 +111,59 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
         {/* Top Bar */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-800/80 bg-neutral-950/40">
           <div className="flex flex-col">
-            <h2 className="text-neutral-100 font-bold text-lg leading-tight">{activeItem.title}</h2>
+            <div className="flex items-center gap-3">
+              <h2 className="text-neutral-100 font-bold text-lg leading-tight">{displayItem.title}</h2>
+              {displayItem.version && displayItem.version > 1 && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  v{displayItem.version}
+                </span>
+              )}
+              {/* Interactive Version Selector Pills */}
+              {displayItem.versions && displayItem.versions.length > 1 && (
+                <div className="flex items-center gap-1 ml-2 px-2 py-0.5 bg-neutral-900 border border-neutral-800 rounded-lg">
+                  <span className="text-[10px] text-neutral-400 font-medium mr-1 uppercase tracking-wider">Ver:</span>
+                  {displayItem.versions.map((verItem) => (
+                    <button
+                      key={verItem.id}
+                      onClick={() => {
+                        setSelectedVersionOverride(verItem);
+                        onSelectVersion?.(verItem);
+                      }}
+                      className={cn(
+                        "px-2 py-0.5 rounded text-xs font-semibold transition-all cursor-pointer",
+                        verItem.id === displayItem.id
+                          ? "bg-amber-500 text-neutral-950 shadow-sm"
+                          : "text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800"
+                      )}
+                    >
+                      v{verItem.version || 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-2 text-xs text-neutral-400 mt-1">
-              <span className="capitalize">{activeItem.type}</span>
-              {(activeItem.variant || activeItem.resolution) && (
+              <span className="capitalize">{displayItem.type}</span>
+              {(displayItem.variant || displayItem.resolution) && (
                 <>
                   <span className="w-1 h-1 rounded-full bg-neutral-700" />
                   <span>
-                    {activeItem.variant && `Variant ${activeItem.variant}`}
-                    {activeItem.variant && activeItem.resolution && ' • '}
-                    {activeItem.resolution && `${activeItem.resolution} px`}
+                    {displayItem.variant && `Variant ${displayItem.variant}`}
+                    {displayItem.variant && displayItem.resolution && ' • '}
+                    {displayItem.resolution && `${displayItem.resolution} px`}
                   </span>
                 </>
               )}
               <span className="w-1 h-1 rounded-full bg-neutral-700" />
-              <span>{activeItem.timestamp}</span>
+              <span>{displayItem.timestamp}</span>
+              {displayItem.revision_notes && (
+                <>
+                  <span className="w-1 h-1 rounded-full bg-neutral-700" />
+                  <span className="text-amber-400/90 italic truncate max-w-[280px]" title={displayItem.revision_notes}>
+                    "{displayItem.revision_notes}"
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -121,11 +175,11 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                   size="icon" 
                   className={cn(
                     "h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors",
-                    activeItem.isSelected && "text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20"
+                    displayItem.isSelected && "text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20"
                   )}
-                  onClick={() => onSelect?.(activeItem.id)}
+                  onClick={() => onSelect?.(displayItem.id)}
                 >
-                  {activeItem.isSelected ? <Check className="h-5 w-5" /> : <MessageSquarePlus className="h-5 w-5" />}
+                  {displayItem.isSelected ? <Check className="h-5 w-5" /> : <MessageSquarePlus className="h-5 w-5" />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Add to Chat</TooltipContent>
@@ -137,7 +191,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                   variant="ghost" 
                   size="icon" 
                   className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
-                  onClick={() => onCopy?.(activeItem.id)}
+                  onClick={() => onCopy?.(displayItem.id)}
                 >
                   <Copy className="h-5 w-5" />
                 </Button>
@@ -152,11 +206,11 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                   size="icon" 
                   className={cn(
                     "h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors",
-                    activeItem.isFavorite && "text-amber-400 fill-amber-400"
+                    displayItem.isFavorite && "text-amber-400 fill-amber-400"
                   )}
-                  onClick={() => onFavorite?.(activeItem.id)}
+                  onClick={() => onFavorite?.(displayItem.id)}
                 >
-                  <Heart className={cn("h-5 w-5", activeItem.isFavorite && "fill-current text-amber-400")} />
+                  <Heart className={cn("h-5 w-5", displayItem.isFavorite && "fill-current text-amber-400")} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Favorite</TooltipContent>
@@ -168,7 +222,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                   variant="ghost" 
                   size="icon" 
                   className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
-                  onClick={() => onDownload?.(activeItem.id)}
+                  onClick={() => onDownload?.(displayItem.id)}
                 >
                   <Download className="h-5 w-5" />
                 </Button>
@@ -202,17 +256,17 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
           </Button>
 
           <div className="relative w-full h-full flex items-center justify-center animate-in zoom-in-95 duration-300">
-            {activeItem.type === 'video' ? (
+            {displayItem.type === 'video' ? (
               <video 
-                src={activeItem.image} 
+                src={displayItem.image} 
                 controls 
                 autoPlay
                 className="max-w-full max-h-full object-contain rounded-2xl shadow-2xl border border-neutral-800"
               />
             ) : (
               <img 
-                src={activeItem.image} 
-                alt={activeItem.title} 
+                src={displayItem.image} 
+                alt={displayItem.title} 
                 className="max-w-full max-h-full object-contain rounded-2xl shadow-2xl border border-neutral-800"
               />
             )}

@@ -125,7 +125,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     <div className={cn("flex flex-col gap-1.5 my-3 animate-in fade-in duration-200", isAgent ? "items-start" : "items-end")}>
       <div className="flex items-center gap-2 px-1">
         <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-          {isAgent ? "Event Agent" : "You"}
+          {isAgent ? "EM Agent" : "You"}
         </span>
         <span className="text-[10px] text-neutral-600">{timestamp}</span>
       </div>
@@ -180,6 +180,12 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                   </div>
                 )}
                 
+                {item.version && item.version > 1 && (
+                  <span className="absolute top-1 left-1 px-1 py-0.5 rounded text-[9px] font-extrabold bg-amber-500 text-neutral-950 leading-none shadow-sm z-10">
+                    v{item.version}
+                  </span>
+                )}
+
                 <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
                   {item.asset_type === 'image' ? (
                     <ImageIcon className="h-3.5 w-3.5 text-white opacity-50 shadow-sm" />

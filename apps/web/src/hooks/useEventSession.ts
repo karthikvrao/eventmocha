@@ -3,7 +3,7 @@ import { getAuth } from 'firebase/auth';
 import { useChatHistory, useEventMedia, eventKeys } from './useEvents';
 import { ASSET_TYPES, type WsAgentMessage, type ChatMessage, type ContentCard, type MediaRef } from '../types/chat';
 import { useQueryClient } from '@tanstack/react-query';
-import { useAudioStream } from './useAudioStream';
+import { useVoiceStream } from './useVoiceStream';
 import { formatTime } from '../lib/utils';
 
 export function useEventSession(eventId: string) {
@@ -70,6 +70,10 @@ export function useEventSession(eventId: string) {
         html_content: mediaRef.html_content || agentPayload.html_content,
         subject: mediaRef.subject,
         created_at: batchTimestamp,
+        root_asset_id: mediaRef.root_asset_id,
+        parent_asset_id: mediaRef.parent_asset_id,
+        version: mediaRef.version,
+        revision_notes: mediaRef.revision_notes,
       }));
 
       setContentCards(previousCards => {
@@ -85,7 +89,7 @@ export function useEventSession(eventId: string) {
   const accumulatedUserTranscriptRef = useRef<string>('');
   const accumulatedAgentTranscriptRef = useRef<string>('');
 
-  const audioStream = useAudioStream({
+  const voiceStream = useVoiceStream({
     eventId,
     userId: sessionInfo?.userId || '',
     sessionId: sessionInfo?.sessionId || '',
@@ -155,16 +159,16 @@ export function useEventSession(eventId: string) {
     },
   });
 
-  const toggleAudioMode = useCallback(() => {
-    console.log("[useEventSession] toggleAudioMode called. Current isActive:", audioStream.isActive);
-    if (audioStream.isActive) {
+  const toggleVoiceMode = useCallback(() => {
+    console.log("[useEventSession] toggleVoiceMode called. Current isActive:", voiceStream.isActive);
+    if (voiceStream.isActive) {
       console.log("[useEventSession] Stopping voice mode...");
-      audioStream.stopVoice();
+      voiceStream.stopVoice();
     } else {
       console.log("[useEventSession] Starting voice mode...");
-      audioStream.startVoice();
+      voiceStream.startVoice();
     }
-  }, [audioStream]);
+  }, [voiceStream]);
 
   // 1. Determine Session ID by fetching from the backend
   useEffect(() => {
@@ -240,7 +244,7 @@ export function useEventSession(eventId: string) {
 
   // 3. WebSocket Connection for interactive text mode
   useEffect(() => {
-    if (!sessionInfo || !eventId || audioStream.isActive) return;
+    if (!sessionInfo || !eventId || voiceStream.isActive) return;
 
     let ws: WebSocket;
     let reconnectTimeout: ReturnType<typeof setTimeout>;
@@ -317,13 +321,20 @@ export function useEventSession(eventId: string) {
         ws.close();
       }
     };
-  }, [sessionInfo, eventId, audioStream.isActive, handleAgentResponse, queryClient]);
+  }, [eventId, sessionInfo, handleAgentResponse, queryClient, voiceStream.isActive]);
 
-  const handleSendMessage = async (messageText: string, attachedFiles?: File[]) => {
+  const handleSendMessage = async (
+    messageText: string,
+    attachedFiles?: File[],
+    selectedAssetIds?: string[],
+  ) => {
     const isTextWsOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
-    const isAudioActive = audioStream.isActive;
+    const isVoiceActive = voiceStream.isActive;
 
-    if ((!messageText.trim() && (!attachedFiles || attachedFiles.length === 0)) || (!isTextWsOpen && !isAudioActive)) return;
+    if (
+      (!messageText.trim() && (!attachedFiles || attachedFiles.length === 0) && (!selectedAssetIds || selectedAssetIds.length === 0)) ||
+      (!isTextWsOpen && !isVoiceActive)
+    ) return;
 
     // Reset transcript accumulators when sending a new message
     accumulatedUserTranscriptRef.current = '';
@@ -414,13 +425,16 @@ export function useEventSession(eventId: string) {
       }
     }
 
-    // Send the message (with optional image URIs) over the active WebSocket
-    if (isAudioActive) {
-      audioStream.sendTextMessage(messageText, uploadedImageUrls);
+    // Send the message (with optional image URIs & selected assets) over the active WebSocket
+    if (isVoiceActive) {
+      voiceStream.sendTextMessage(messageText, uploadedImageUrls, selectedAssetIds);
     } else if (websocketRef.current) {
       const payload: Record<string, unknown> = { text: messageText };
       if (uploadedImageUrls.length > 0) {
         payload.image_urls = uploadedImageUrls;
+      }
+      if (selectedAssetIds && selectedAssetIds.length > 0) {
+        payload.selected_asset_ids = selectedAssetIds;
       }
       websocketRef.current.send(JSON.stringify(payload));
     }
@@ -431,9 +445,9 @@ export function useEventSession(eventId: string) {
    */
   const handleRetryAction = useCallback((action: string) => {
     const isTextWsOpen = websocketRef.current && websocketRef.current.readyState === WebSocket.OPEN;
-    const isAudioActive = audioStream.isActive;
+    const isVoiceActive = voiceStream.isActive;
 
-    if (!isTextWsOpen && !isAudioActive) return;
+    if (!isTextWsOpen && !isVoiceActive) return;
     
     const retryText = `Please retry the action: ${action.replace(/_/g, ' ')}`;
     
@@ -446,17 +460,17 @@ export function useEventSession(eventId: string) {
     setMessages(previousMessages => [...previousMessages, userMessage]);
     setIsAgentThinking(true);
     
-    if (isAudioActive) {
-      audioStream.sendTextMessage(retryText);
+    if (isVoiceActive) {
+      voiceStream.sendTextMessage(retryText);
     } else if (websocketRef.current) {
       websocketRef.current.send(JSON.stringify({ text: retryText }));
     }
-  }, [audioStream]);
+  }, [voiceStream]);
 
   return {
     messages,
     contentCards,
-    isChatConnected: audioStream.isActive ? !audioStream.isConnecting : isChatConnected,
+    isChatConnected: voiceStream.isActive ? !voiceStream.isConnecting : isChatConnected,
     isAgentThinking,
     handleSendMessage,
     handleRetryAction,
@@ -464,13 +478,13 @@ export function useEventSession(eventId: string) {
     setMessages,
     setContentCards,
     isLoading: isFetchingSession || isLoadingHistory || isLoadingMedia,
-    isAudioActive: audioStream.isActive,
-    isAudioConnecting: audioStream.isConnecting,
+    isVoiceActive: voiceStream.isActive,
+    isVoiceConnecting: voiceStream.isConnecting,
     audioTranscript,
-    toggleAudioMode,
-    micAnalyser: audioStream.micAnalyser,
-    playbackAnalyser: audioStream.playbackAnalyser,
-    isMuted: audioStream.isMuted,
-    toggleMute: audioStream.toggleMute,
+    toggleVoiceMode,
+    micAnalyser: voiceStream.micAnalyser,
+    playbackAnalyser: voiceStream.playbackAnalyser,
+    isMuted: voiceStream.isMuted,
+    toggleMute: voiceStream.toggleMute,
   };
 }

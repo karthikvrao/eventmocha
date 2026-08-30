@@ -114,6 +114,13 @@ async def voice_chat_websocket(
         except Exception as seed_err:
             logger.error(f"Failed to seed event_info for voice session {session_id}: {seed_err}")
 
+    # Hydrate generated media assets from Firestore into ADK session state
+    try:
+        await firestore_service.hydrate_generated_assets(existing_session.state, event_id)
+        logger.info(f"Hydrated generated assets for voice session {session_id}, event {event_id}")
+    except Exception as hyd_err:
+        logger.warning(f"Failed to hydrate generated assets for voice session: {hyd_err}")
+
     # Prepare initial session state (consent, local time, timezone, initial token)
     pending_state_delta = await prepare_session_state(
         user_id=user_id,
@@ -178,9 +185,92 @@ async def voice_chat_websocket(
                 payload = json.loads(raw_message["text"])
                 msg_type = payload.get("type")
 
-                if msg_type == "text":
+                if msg_type in ("text", "context_update"):
                     text_input = payload.get("text", "")
                     image_urls = payload.get("image_urls", [])
+                    selected_asset_ids = payload.get("selected_asset_ids", [])
+
+                    # If asset IDs are staged with the text/voice message, inject revision target context
+                    if selected_asset_ids:
+                        assets_registry = existing_session.state.get("generated_assets", {})
+                        if not isinstance(assets_registry, dict):
+                            assets_registry = {}
+
+                        resolved_targets = []
+                        for aid in selected_asset_ids:
+                            # 1. Exact match on root_asset_id
+                            if aid in assets_registry:
+                                entry = assets_registry[aid]
+                                resolved_targets.append({
+                                    "asset_id": entry.get("active_asset_id") or entry.get("root_asset_id"),
+                                    "root_asset_id": entry.get("root_asset_id"),
+                                    "active_asset_id": entry.get("active_asset_id"),
+                                    "version": entry.get("version", 1),
+                                    "public_url": entry.get("active_url"),
+                                    "thumbnail_url": entry.get("active_thumbnail_url"),
+                                    "gcs_path": entry.get("gcs_path"),
+                                    "description_as_json": entry.get("description_as_json"),
+                                    "revision_notes": entry.get("revision_notes"),
+                                    "content_category": entry.get("content_category"),
+                                    "asset_type": entry.get("asset_type"),
+                                    "title": entry.get("title"),
+                                })
+                                continue
+
+                            # 2. Check active_asset_id or specific history snapshot across all entries
+                            for entry in assets_registry.values():
+                                if not isinstance(entry, dict):
+                                    continue
+
+                                # Check historical snapshot
+                                history_item = next(
+                                    (h for h in entry.get("history", []) if str(h.get("asset_id")) == str(aid)),
+                                    None
+                                )
+                                if history_item:
+                                    resolved_targets.append({
+                                        "asset_id": history_item.get("asset_id"),
+                                        "root_asset_id": entry.get("root_asset_id"),
+                                        "parent_asset_id": history_item.get("parent_asset_id"),
+                                        "version": history_item.get("version", 1),
+                                        "public_url": history_item.get("public_url"),
+                                        "thumbnail_url": history_item.get("thumbnail_url"),
+                                        "gcs_path": history_item.get("gcs_path"),
+                                        "description_as_json": history_item.get("description_as_json"),
+                                        "revision_notes": history_item.get("revision_notes"),
+                                        "content_category": history_item.get("content_category") or entry.get("content_category"),
+                                        "asset_type": entry.get("asset_type"),
+                                        "title": history_item.get("title") or entry.get("title"),
+                                    })
+                                    break
+
+                                # Check active_asset_id
+                                if str(entry.get("active_asset_id")) == str(aid):
+                                    resolved_targets.append({
+                                        "asset_id": entry.get("active_asset_id"),
+                                        "root_asset_id": entry.get("root_asset_id"),
+                                        "active_asset_id": entry.get("active_asset_id"),
+                                        "version": entry.get("version", 1),
+                                        "public_url": entry.get("active_url"),
+                                        "thumbnail_url": entry.get("active_thumbnail_url"),
+                                        "gcs_path": entry.get("gcs_path"),
+                                        "description_as_json": entry.get("description_as_json"),
+                                        "revision_notes": entry.get("revision_notes"),
+                                        "content_category": entry.get("content_category"),
+                                        "asset_type": entry.get("asset_type"),
+                                        "title": entry.get("title"),
+                                    })
+                                    break
+
+                        existing_session.state["selected_asset_ids"] = selected_asset_ids
+                        if resolved_targets:
+                            existing_session.state["revision_targets"] = resolved_targets
+                            logger.info(
+                                f"[VoiceWS] Staged {len(resolved_targets)} asset(s) for revision: "
+                                f"{[t.get('content_category') for t in resolved_targets]}"
+                            )
+                    if text_input:
+                        existing_session.state["user_critique"] = text_input
 
                     content_parts = []
                     if text_input:
@@ -371,12 +461,15 @@ async def voice_chat_websocket(
                     await websocket.send_json(response_payload)
                     logger.info(f"Sent consolidated response message for voice session {session_id}")
                 
-                # Reset accumulators for next turn
+                # Reset accumulators and turn-level revision variables for next turn
                 accumulated_text_parts.clear()
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
                 last_author = None
+                existing_session.state.pop("user_critique", None)
+                existing_session.state.pop("revision_targets", None)
+                existing_session.state.pop("selected_asset_ids", None)
 
             # ── State Change Detection ────────────────────────────────────
             state_after = json.dumps(

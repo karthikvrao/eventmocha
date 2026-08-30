@@ -52,9 +52,9 @@ interface AiAssistantPanelProps {
   children?: React.ReactNode;
   onSend?: (messageText: string, attachedFiles?: File[]) => void;
   connected?: boolean;
-  isAudioActive?: boolean;
-  isAudioConnecting?: boolean;
-  toggleAudioMode?: () => void;
+  isVoiceActive?: boolean;
+  isVoiceConnecting?: boolean;
+  toggleVoiceMode?: () => void;
   disableVoice?: boolean;
   micAnalyser?: AnalyserNode | null;
   playbackAnalyser?: AnalyserNode | null;
@@ -74,9 +74,9 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   children,
   onSend,
   connected = true,
-  isAudioActive = false,
-  isAudioConnecting = false,
-  toggleAudioMode,
+  isVoiceActive = false,
+  isVoiceConnecting = false,
+  toggleVoiceMode,
   disableVoice = false,
   micAnalyser = null,
   playbackAnalyser = null,
@@ -84,7 +84,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onToggleMute,
   audioTranscript = null,
 }) => {
-  console.log("[AiAssistantPanel] Rendered. Props:", { connected, isAudioActive, isAudioConnecting, hasToggleAudioMode: !!toggleAudioMode, disableVoice });
+  console.log("[AiAssistantPanel] Rendered. Props:", { connected, isVoiceActive, isVoiceConnecting, hasToggleVoiceMode: !!toggleVoiceMode, disableVoice });
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -237,13 +237,13 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         {!isCollapsed && (
           <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/50 animate-in fade-in slide-in-from-bottom-3 duration-300">
             {/* Compact Voice Mode Dashboard (Placed ABOVE the input bar) */}
-            {(isAudioActive || isAudioConnecting) && (
+            {(isVoiceActive || isVoiceConnecting) && (
               <div className="flex items-center gap-2 px-2.5 py-1.5 mb-3 bg-neutral-900/80 border border-neutral-800 rounded-xl shadow-inner h-10 justify-between animate-in slide-in-from-bottom-2 duration-300">
                 {/* Left: Status Indicator */}
                 <div className="flex items-center gap-1.5 shrink-0 pl-1 select-none">
                   <span className={cn(
                     "w-1.5 h-1.5 rounded-full",
-                    isAudioConnecting 
+                    isVoiceConnecting 
                       ? "bg-amber-400 animate-pulse" 
                       : isMuted 
                         ? "bg-red-500" 
@@ -254,7 +254,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                             : "bg-emerald-400 animate-pulse"
                   )} />
                   <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
-                    {isAudioConnecting 
+                    {isVoiceConnecting 
                       ? "Connecting" 
                       : isMuted 
                         ? "Muted" 
@@ -285,7 +285,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         onClick={onToggleMute}
                         variant="ghost"
                         size="icon"
-                        disabled={isAudioConnecting}
+                        disabled={isVoiceConnecting}
                         className={cn(
                           "h-7 w-7 rounded-lg border border-neutral-800 active:scale-95 transition-all cursor-pointer",
                           isMuted 
@@ -386,7 +386,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 />
                 <Textarea 
                   placeholder={
-                    isAudioActive 
+                    isVoiceActive 
                       ? "Type or speak to Agent..." 
                       : "Type a request..."
                   }
@@ -425,12 +425,12 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 </div>
                 */}
 
-                {toggleAudioMode && (
+                {toggleVoiceMode && (
                   <div className="absolute left-1.5 bottom-1.5 z-30">
                     <VoiceModeButton
-                      isActive={isAudioActive}
-                      isConnecting={isAudioConnecting}
-                      onClick={toggleAudioMode}
+                      isActive={isVoiceActive}
+                      isConnecting={isVoiceConnecting}
+                      onClick={toggleVoiceMode}
                       disabled={disableVoice}
                     />
                   </div>

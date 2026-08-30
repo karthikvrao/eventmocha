@@ -5,7 +5,7 @@ import uuid
 import asyncio
 import logging
 from html import escape as html_escape
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from PIL import Image
 from google.genai import types
 from app.services.storage_service import storage_svc
@@ -345,3 +345,73 @@ def parse_agent_response(raw_text: str) -> dict:
         result["text"] = replace_gcs_urls_with_public(raw_text)
 
     return result
+
+
+def extract_planned_media_blueprints(research_and_plan_text: str) -> Dict[str, Any]:
+    """Extracts planned media blueprints (description_as_json, prompt, revision_notes) from RAP output.
+
+    Args:
+        research_and_plan_text: The markdown output containing embedded JSON blocks.
+
+    Returns:
+        Dict with:
+          - 'by_title': Dict mapping slugified titles (e.g. 'instagram_post', 'whatsapp_invite', 'poster') to their blueprint dict.
+          - 'by_category': Dict mapping content categories (e.g. 'poster', 'social_post', 'video') to their blueprint dict.
+          - 'all_blueprints': List of all extracted blueprint dicts.
+    """
+    results: Dict[str, Any] = {
+        "by_title": {},
+        "by_category": {},
+        "all_blueprints": [],
+    }
+    if not research_and_plan_text or not isinstance(research_and_plan_text, str):
+        return results
+
+    json_block_regex = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+    for match in json_block_regex.finditer(research_and_plan_text):
+        raw_json = match.group(1).strip()
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict) and ("description_as_json" in parsed or "prompt" in parsed):
+                category = (parsed.get("asset_type") or parsed.get("content_category") or "poster").lower()
+                title = parsed.get("title") or category
+                slug_title = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")
+                
+                results["by_title"][slug_title] = parsed
+                results["by_category"][category] = parsed
+                results["all_blueprints"].append(parsed)
+        except Exception as parse_err:
+            logger.debug(f"Failed to parse embedded JSON blueprint: {parse_err}")
+
+    return results
+
+
+async def fetch_reference_image_bytes(asset_record: dict) -> Optional[bytes]:
+    """Fetch raw image bytes for an existing asset record from GCS or public URL.
+
+    Args:
+        asset_record: Dictionary containing 'gcs_path', 'public_url', or 'url'.
+
+    Returns:
+        Raw bytes if successfully downloaded, or None.
+    """
+    gcs_path = asset_record.get("gcs_path")
+    if gcs_path:
+        try:
+            return await asyncio.to_thread(storage_svc.download_as_bytes, gcs_path)
+        except Exception as gcs_err:
+            logger.warning(f"Could not download reference image from GCS {gcs_path}: {gcs_err}")
+
+    public_url = asset_record.get("public_url") or asset_record.get("url")
+    if public_url and public_url.startswith("http"):
+        try:
+            import urllib.request
+            def _download_http(url: str) -> bytes:
+                req = urllib.request.Request(url, headers={"User-Agent": "EventMocha/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as response:
+                    return response.read()
+            return await asyncio.to_thread(_download_http, public_url)
+        except Exception as http_err:
+            logger.warning(f"Could not download reference image from HTTP {public_url}: {http_err}")
+    return None
+

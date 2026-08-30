@@ -32,6 +32,8 @@ interface ContentCardProps {
   isFavorite: boolean;
   isActive?: boolean;
   isSelected?: boolean;
+  version?: number;
+  revisionNotes?: string;
   onFavorite: () => void;
   onDownload?: () => void;
   onCopy?: () => void;
@@ -57,6 +59,8 @@ export const ContentCard: React.FC<ContentCardProps> = ({
   isFavorite,
   isActive,
   isSelected,
+  version,
+  revisionNotes,
   onFavorite,
   onDownload,
   onCopy,
@@ -74,16 +78,31 @@ export const ContentCard: React.FC<ContentCardProps> = ({
       )}
     >
       {/* Title & Icon outside and above */}
-      <div className="flex items-center gap-3 px-1">
-        <div className={cn(
-          "p-1.5 rounded-lg transition-colors",
-          isSelected 
-            ? "bg-amber-500 text-neutral-950" 
-            : "bg-white/5 text-muted-foreground group-hover/container:text-white group-hover/container:bg-white/10"
-        )}>
-          <Icon className="h-4 w-4" />
+      <div className="flex items-center justify-between px-1">
+        <div className="flex items-center gap-3">
+          <div className={cn(
+            "p-1.5 rounded-lg transition-colors",
+            isSelected 
+              ? "bg-amber-500 text-neutral-950" 
+              : "bg-white/5 text-muted-foreground group-hover/container:text-white group-hover/container:bg-white/10"
+          )}>
+            <Icon className="h-4 w-4" />
+          </div>
+          <div className="flex items-center gap-2">
+            <h3 className="font-bold text-sm tracking-tight text-white/80 group-hover/container:text-white transition-colors">{title}</h3>
+            {version && version > 1 && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                v{version}
+              </span>
+            )}
+          </div>
         </div>
-        <h3 className="font-bold text-sm tracking-tight text-white/80 group-hover/container:text-white transition-colors">{title}</h3>
+
+        {revisionNotes && (
+          <span className="text-[11px] text-neutral-400 italic truncate max-w-[200px]" title={revisionNotes}>
+            "{revisionNotes}"
+          </span>
+        )}
       </div>
 
       <div 

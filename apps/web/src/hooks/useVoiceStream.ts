@@ -1,5 +1,5 @@
 /**
- * useAudioStream — React hook for bidirectional voice streaming with the ADK agent.
+ * useVoiceStream — React hook for bidirectional voice streaming with the ADK agent.
  *
  * Architecture:
  *   - Two separate AudioContexts:
@@ -26,7 +26,7 @@ const PLAYBACK_SAMPLE_RATE = 24000;
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 
-interface UseAudioStreamProps {
+export interface UseVoiceStreamProps {
   eventId: string;
   userId: string;
   sessionId: string;
@@ -48,7 +48,7 @@ function convertFloat32ToPCM(inputData: Float32Array): ArrayBuffer {
   return pcm16Buffer.buffer;
 }
 
-export function useAudioStream({
+export function useVoiceStream({
   eventId,
   userId,
   sessionId,
@@ -56,7 +56,7 @@ export function useAudioStream({
   onResponse,
   onStateUpdate,
   onError,
-}: UseAudioStreamProps) {
+}: UseVoiceStreamProps) {
   const [isActive, setIsActive] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -136,24 +136,24 @@ export function useAudioStream({
       if (audioTracks.length > 0) {
         audioTracks[0].enabled = !audioTracks[0].enabled;
         setIsMuted(!audioTracks[0].enabled);
-        console.log("[useAudioStream] Microphone mute state toggled to:", !audioTracks[0].enabled);
+        console.log("[useVoiceStream] Microphone mute state toggled to:", !audioTracks[0].enabled);
       }
     }
   }, []);
 
   const connectStream = useCallback(async () => {
-    console.log("[useAudioStream] connectStream: Initiating audio stream connection setup...");
+    console.log("[useVoiceStream] connectStream: Initiating voice stream connection setup...");
     try {
       const auth_instance = getAuth();
       const auth_token = await auth_instance.currentUser?.getIdToken();
       if (!auth_token) {
         throw new Error("User is not authenticated");
       }
-      console.log("[useAudioStream] connectStream: Firebase ID token fetched successfully.");
+      console.log("[useVoiceStream] connectStream: Firebase ID token fetched successfully.");
 
       // ── Capture AudioContext (16kHz) ─────────────────────────────────────
       // The Live API expects 16-bit PCM mono at 16kHz.
-      console.log("[useAudioStream] connectStream: Creating capture AudioContext (16kHz)...");
+      console.log("[useVoiceStream] connectStream: Creating capture AudioContext (16kHz)...");
       const captureAudioContext = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)({
         sampleRate: CAPTURE_SAMPLE_RATE,
       });
@@ -162,29 +162,29 @@ export function useAudioStream({
       // ── Playback AudioContext (24kHz) ────────────────────────────────────
       // The Live API outputs audio at 24kHz. Using a separate context ensures
       // correct playback pitch and speed (no resampling artifacts).
-      console.log("[useAudioStream] connectStream: Creating playback AudioContext (24kHz)...");
+      console.log("[useVoiceStream] connectStream: Creating playback AudioContext (24kHz)...");
       const playbackAudioContext = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)({
         sampleRate: PLAYBACK_SAMPLE_RATE,
       });
       playbackContextRef.current = playbackAudioContext;
 
       // Resume both AudioContexts immediately to bypass browser autoplay/activation policies
-      console.log("[useAudioStream] connectStream: Resuming AudioContexts...");
+      console.log("[useVoiceStream] connectStream: Resuming AudioContexts...");
       await captureAudioContext.resume();
       await playbackAudioContext.resume();
-      console.log("[useAudioStream] connectStream: AudioContexts resumed. Capture state:", captureAudioContext.state, "Playback state:", playbackAudioContext.state);
+      console.log("[useVoiceStream] connectStream: AudioContexts resumed. Capture state:", captureAudioContext.state, "Playback state:", playbackAudioContext.state);
 
       // Register AudioWorklet modules
-      console.log("[useAudioStream] connectStream: Registering capture worklet: /pcm-capture-processor.js...");
+      console.log("[useVoiceStream] connectStream: Registering capture worklet: /pcm-capture-processor.js...");
       await captureAudioContext.audioWorklet.addModule('/pcm-capture-processor.js');
-      console.log("[useAudioStream] connectStream: Capture worklet registered.");
+      console.log("[useVoiceStream] connectStream: Capture worklet registered.");
 
-      console.log("[useAudioStream] connectStream: Registering playback worklet: /pcm-playback-processor.js...");
+      console.log("[useVoiceStream] connectStream: Registering playback worklet: /pcm-playback-processor.js...");
       await playbackAudioContext.audioWorklet.addModule('/pcm-playback-processor.js');
-      console.log("[useAudioStream] connectStream: Playback worklet registered.");
+      console.log("[useVoiceStream] connectStream: Playback worklet registered.");
 
       // ── Microphone Capture ───────────────────────────────────────────────
-      console.log("[useAudioStream] connectStream: Requesting microphone permission via getUserMedia...");
+      console.log("[useVoiceStream] connectStream: Requesting microphone permission via getUserMedia...");
       // Reference implementation uses simple constraints
       // and lets AudioContext handle standard downsampling, preventing Safari/Chrome zero-audio errors.
       const micStream = await navigator.mediaDevices.getUserMedia({
@@ -195,7 +195,7 @@ export function useAudioStream({
         },
       });
       micStreamRef.current = micStream;
-      console.log("[useAudioStream] connectStream: Microphone stream acquired successfully.");
+      console.log("[useVoiceStream] connectStream: Microphone stream acquired successfully.");
 
       const micSource = captureAudioContext.createMediaStreamSource(micStream);
       
@@ -210,10 +210,10 @@ export function useAudioStream({
       micSource.connect(micNode);
       // Reference does not connect micNode to destination (avoids local feedback/echo)
       micNodeRef.current = micNode;
-      console.log("[useAudioStream] connectStream: Microphone node connected and capture pipeline established.");
+      console.log("[useVoiceStream] connectStream: Microphone node connected and capture pipeline established.");
 
       // ── Playback Node ────────────────────────────────────────────────────
-      console.log("[useAudioStream] connectStream: Initializing playback AudioWorkletNode...");
+      console.log("[useVoiceStream] connectStream: Initializing playback AudioWorkletNode...");
       const playbackNode = new AudioWorkletNode(playbackAudioContext, 'pcm-playback-processor', {
         outputChannelCount: [2], // Output stereo (mono duplicated by processor)
       });
@@ -227,7 +227,7 @@ export function useAudioStream({
       setPlaybackAnalyser(outputAnalyser);
 
       playbackNodeRef.current = playbackNode;
-      console.log("[useAudioStream] connectStream: Playback node and analyser connected to destination.");
+      console.log("[useVoiceStream] connectStream: Playback node and analyser connected to destination.");
 
       // ── WebSocket Connection ─────────────────────────────────────────────
       const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -235,7 +235,7 @@ export function useAudioStream({
       const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
       const cleanApiUrl = rawApiUrl.replace(/^https?:\/\//, '');
       const wsUrl = `${wsScheme}://${cleanApiUrl}/api/chat/voice-ws/${eventId}/${userId}/${sessionId}?token=${auth_token}&timezone=${encodeURIComponent(time_zone)}`;
-      console.log("[useAudioStream] connectStream: Connecting to WebSocket at URL:", wsUrl);
+      console.log("[useVoiceStream] connectStream: Connecting to WebSocket at URL:", wsUrl);
 
       const socketInstance = new WebSocket(wsUrl);
       socketInstance.binaryType = 'arraybuffer';
@@ -244,7 +244,7 @@ export function useAudioStream({
       socketInstance.onopen = () => {
         setIsConnecting(false);
         reconnectAttemptsRef.current = 0;
-        console.log("[useAudioStream] connectStream: Audio WebSocket connection opened successfully.");
+        console.log("[useVoiceStream] connectStream: Audio WebSocket connection opened successfully.");
       };
 
       socketInstance.onmessage = (message_event) => {
@@ -258,24 +258,24 @@ export function useAudioStream({
           // JSON control message
           try {
             const payload: WsAgentMessage = JSON.parse(message_event.data);
-            console.log("[useAudioStream] Received text frame control message:", payload.type);
+            console.log("[useVoiceStream] Received text frame control message:", payload.type);
 
             switch (payload.type) {
               case WS_MESSAGE_TYPES.TRANSCRIPT:
                 if (payload.text && payload.role) {
-                  console.log("[useAudioStream] Transcript received:", payload.role, payload.text);
+                  console.log("[useVoiceStream] Transcript received:", payload.role, payload.text);
                   onTranscript(payload.text, payload.role, payload.partial || false);
                 }
                 break;
 
               case WS_MESSAGE_TYPES.MESSAGE:
-                console.log("[useAudioStream] Message payload received.");
+                console.log("[useVoiceStream] Message payload received.");
                 onResponse(payload);
                 break;
 
               case WS_MESSAGE_TYPES.STATE_UPDATE:
                 if (payload.event_info) {
-                  console.log("[useAudioStream] State update payload received.");
+                  console.log("[useVoiceStream] State update payload received.");
                   onStateUpdate(payload.event_info);
                 }
                 break;
@@ -283,14 +283,14 @@ export function useAudioStream({
               case WS_MESSAGE_TYPES.INTERRUPTED:
                 // Agent was interrupted — flush the playback buffer immediately
                 // so stale audio doesn't continue playing.
-                console.log("[useAudioStream] Interrupted signal received. Flushing playback buffer.");
+                console.log("[useVoiceStream] Interrupted signal received. Flushing playback buffer.");
                 if (playbackNodeRef.current) {
                   playbackNodeRef.current.port.postMessage({ command: 'endOfAudio' });
                 }
                 break;
 
               case WS_MESSAGE_TYPES.ERROR:
-                console.error("[useAudioStream] Error received from server:", payload.text);
+                console.error("[useVoiceStream] Error received from server:", payload.text);
                 onError(payload.text || "Voice connection error");
                 if (payload.go_away) {
                   handleReconnect();
@@ -298,18 +298,18 @@ export function useAudioStream({
                 break;
             }
           } catch (json_error) {
-            console.error("[useAudioStream] Failed to parse audio socket text message:", json_error);
+            console.error("[useVoiceStream] Failed to parse audio socket text message:", json_error);
           }
         }
       };
 
       socketInstance.onclose = (event) => {
-        console.warn("[useAudioStream] Audio WebSocket closed. Code:", event.code, "Reason:", event.reason);
+        console.warn("[useVoiceStream] Audio WebSocket closed. Code:", event.code, "Reason:", event.reason);
         handleReconnect();
       };
 
       socketInstance.onerror = (error_event) => {
-        console.error("[useAudioStream] Audio WebSocket error event triggered:", error_event);
+        console.error("[useVoiceStream] Audio WebSocket error event triggered:", error_event);
       };
 
       // Relay captured mic PCM samples to server as binary WebSocket frames
@@ -322,7 +322,7 @@ export function useAudioStream({
       };
 
     } catch (connection_err: unknown) {
-      console.error("[useAudioStream] connectStream failed with error:", connection_err);
+      console.error("[useVoiceStream] connectStream failed with error:", connection_err);
       const error_message = connection_err instanceof Error ? connection_err.message : "Failed to start microphone or voice connection.";
       setIsConnecting(false);
       onError(error_message);
@@ -343,7 +343,7 @@ export function useAudioStream({
     if (reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
       reconnectAttemptsRef.current += 1;
       const retryDelay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 10000);
-      console.log(`Reconnecting audio stream in ${retryDelay}ms (attempt ${reconnectAttemptsRef.current})...`);
+      console.log(`Reconnecting voice stream in ${retryDelay}ms (attempt ${reconnectAttemptsRef.current})...`);
       setTimeout(() => {
         if (isActiveRef.current) {
           setIsConnecting(true);
@@ -359,31 +359,32 @@ export function useAudioStream({
   }, [cleanup, connectStream, onError]);
 
   const startVoice = useCallback(async () => {
-    console.log("[useAudioStream] startVoice triggered. Current isActive state:", isActive);
+    console.log("[useVoiceStream] startVoice triggered. Current isActive state:", isActive);
     if (isActive) return;
     cleanup();
     setIsActive(true);
     isActiveRef.current = true;
     setIsConnecting(true);
     reconnectAttemptsRef.current = 0;
-    console.log("[useAudioStream] startVoice: Calling connectStream...");
+    console.log("[useVoiceStream] startVoice: Calling connectStream...");
     await connectStream();
   }, [isActive, cleanup, connectStream]);
 
   const stopVoice = useCallback(() => {
-    console.log("[useAudioStream] stopVoice triggered. Stopping audio stream.");
+    console.log("[useVoiceStream] stopVoice triggered. Stopping voice stream.");
     setIsActive(false);
     isActiveRef.current = false;
     cleanup();
   }, [cleanup]);
 
-  /** Send a text message (with optional image URLs) over the audio WebSocket. */
-  const sendTextMessage = useCallback((text_content: string, imageUrls?: string[]) => {
+  /** Send a text message (with optional image URLs and selected asset IDs) over the voice WebSocket. */
+  const sendTextMessage = useCallback((text_content: string, imageUrls?: string[], selectedAssetIds?: string[]) => {
     if (webSocketRef.current && webSocketRef.current.readyState === WebSocket.OPEN) {
       webSocketRef.current.send(JSON.stringify({ 
         type: WS_CLIENT_MESSAGE_TYPES.TEXT, 
         text: text_content,
-        image_urls: imageUrls 
+        image_urls: imageUrls,
+        selected_asset_ids: selectedAssetIds,
       }));
     }
   }, []);

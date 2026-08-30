@@ -174,6 +174,8 @@ save them to session state via save_event_info.
 ## CONTEXT (state variables)
 - event_info: {event_info?}
 - user_instructions: {user_instructions?}
+- user_critique: {user_critique?}
+- generated_assets: {generated_assets?}
 - current_datetime: {current_datetime?}
 
 ## TOOLS AVAILABLE
@@ -185,8 +187,10 @@ save them to session state via save_event_info.
   Use ONLY to transfer to ContentPipeline when ready.
 
 ## DECISION LOGIC
-1. If event_info is already populated AND the user asks to generate/create/retry content
-   → Immediately transfer to ContentPipeline. Do NOT re-ask for details.
+1. If the user asks to generate, create, revise, refine, critique, or update existing content/assets
+   (e.g. "make the poster more vibrant", "change the headline", "regenerate the video", "revise the email", or
+   provides feedback on generated content) OR event_info is already populated and the user asks to proceed:
+   → Immediately transfer to ContentPipeline. Do NOT re-ask for details or gather event info.
 2. If the user asks for any Workspace action (calendar, tasks, Gmail)
    → Immediately transfer to ContentPipeline. Do NOT respond to the action yourself.
 3. Otherwise → engage in multi-turn info gathering per the strategy below.

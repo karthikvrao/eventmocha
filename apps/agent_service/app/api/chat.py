@@ -276,6 +276,13 @@ async def chat_ws(
         existing_session=existing_session
     )
 
+    # Hydrate generated media assets from Firestore into ADK session state
+    try:
+        await firestore_service.hydrate_generated_assets(existing_session.state, event_id)
+        logger.info(f"Hydrated generated assets for session {session_id}, event {event_id}")
+    except Exception as hyd_err:
+        logger.warning(f"Failed to hydrate generated assets: {hyd_err}")
+
     await websocket.accept()
     message_queue = asyncio.Queue()
 
@@ -287,13 +294,17 @@ async def chat_ws(
                 request_data = json.loads(raw_data)
                 user_msg = {
                     "text": request_data.get("text", ""),
-                    "image_urls": request_data.get("image_urls", [])
+                    "image_urls": request_data.get("image_urls", []),
+                    "selected_asset_ids": request_data.get("selected_asset_ids", []),
                 }
             except json.JSONDecodeError:
-                user_msg = {"text": raw_data, "image_urls": []}
+                user_msg = {"text": raw_data, "image_urls": [], "selected_asset_ids": []}
             
-            if user_msg["text"].strip() or user_msg["image_urls"]:
-                logger.info(f"Queueing user message for session {session_id}: {user_msg['text'][:50]}... ({len(user_msg['image_urls'])} image(s))")
+            if user_msg["text"].strip() or user_msg["image_urls"] or user_msg["selected_asset_ids"]:
+                logger.info(
+                    f"Queueing user message for session {session_id}: {user_msg['text'][:50]}... "
+                    f"({len(user_msg['image_urls'])} image(s), {len(user_msg['selected_asset_ids'])} selected asset(s))"
+                )
                 await message_queue.put(user_msg)
             else:
                 logger.info(f"Ignoring empty message for session {session_id}")
@@ -331,6 +342,90 @@ async def chat_ws(
             run_state_delta = {}
             if pending_state_delta:
                 run_state_delta.update(pending_state_delta)
+
+            # Handle targeted media revision if asset IDs are selected
+            selected_ids = user_msg.get("selected_asset_ids", [])
+            if selected_ids:
+                run_state_delta["selected_asset_ids"] = selected_ids
+                run_state_delta["user_critique"] = user_msg.get("text", "")
+                
+                # Resolve target asset details for all selected IDs from flat generated_assets registry
+                assets_registry = existing_session.state.get("generated_assets", {})
+                if not isinstance(assets_registry, dict):
+                    assets_registry = {}
+
+                resolved_targets = []
+                for aid in selected_ids:
+                    # 1. Exact match on root_asset_id
+                    if aid in assets_registry:
+                        entry = assets_registry[aid]
+                        resolved_targets.append({
+                            "asset_id": entry.get("active_asset_id") or entry.get("root_asset_id"),
+                            "root_asset_id": entry.get("root_asset_id"),
+                            "active_asset_id": entry.get("active_asset_id"),
+                            "version": entry.get("version", 1),
+                            "public_url": entry.get("active_url"),
+                            "thumbnail_url": entry.get("active_thumbnail_url"),
+                            "gcs_path": entry.get("gcs_path"),
+                            "description_as_json": entry.get("description_as_json"),
+                            "revision_notes": entry.get("revision_notes"),
+                            "content_category": entry.get("content_category"),
+                            "asset_type": entry.get("asset_type"),
+                            "title": entry.get("title"),
+                        })
+                        continue
+
+                    # 2. Check active_asset_id or specific history snapshot across all entries
+                    for entry in assets_registry.values():
+                        if not isinstance(entry, dict):
+                            continue
+
+                        # Check historical snapshot (e.g. user selected v2 in history)
+                        history_item = next(
+                            (h for h in entry.get("history", []) if str(h.get("asset_id")) == str(aid)),
+                            None
+                        )
+                        if history_item:
+                            resolved_targets.append({
+                                "asset_id": history_item.get("asset_id"),
+                                "root_asset_id": entry.get("root_asset_id"),
+                                "parent_asset_id": history_item.get("parent_asset_id"),
+                                "version": history_item.get("version", 1),
+                                "public_url": history_item.get("public_url"),
+                                "thumbnail_url": history_item.get("thumbnail_url"),
+                                "gcs_path": history_item.get("gcs_path"),
+                                "description_as_json": history_item.get("description_as_json"),
+                                "revision_notes": history_item.get("revision_notes"),
+                                "content_category": history_item.get("content_category") or entry.get("content_category"),
+                                "asset_type": entry.get("asset_type"),
+                                "title": history_item.get("title") or entry.get("title"),
+                            })
+                            break
+
+                        # Check active_asset_id
+                        if str(entry.get("active_asset_id")) == str(aid):
+                            resolved_targets.append({
+                                "asset_id": entry.get("active_asset_id"),
+                                "root_asset_id": entry.get("root_asset_id"),
+                                "active_asset_id": entry.get("active_asset_id"),
+                                "version": entry.get("version", 1),
+                                "public_url": entry.get("active_url"),
+                                "thumbnail_url": entry.get("active_thumbnail_url"),
+                                "gcs_path": entry.get("gcs_path"),
+                                "description_as_json": entry.get("description_as_json"),
+                                "revision_notes": entry.get("revision_notes"),
+                                "content_category": entry.get("content_category"),
+                                "asset_type": entry.get("asset_type"),
+                                "title": entry.get("title"),
+                            })
+                            break
+
+                if resolved_targets:
+                    run_state_delta["revision_targets"] = resolved_targets
+                    logger.info(
+                        f"Targeting {len(resolved_targets)} media asset(s) for revision: "
+                        f"{[t.get('content_category') for t in resolved_targets]}"
+                    )
             
             # Pass the user's message to the ADK runner.
             # The workspace access token, user_id, and consent will be applied
@@ -342,7 +437,8 @@ async def chat_ws(
                 f"=== [WS RUN AGENT START] user={user_id}, session={session_id}, event_id={event_id} ===\n"
                 f" -> event_info keys: {list(event_info_preview.keys()) if isinstance(event_info_preview, dict) else event_info_preview}\n"
                 f" -> workspace_consent: {consent_preview!r} | has_access_token: {has_token}\n"
-                f" -> user_msg text: {user_msg.get('text', '')[:100]!r}"
+                f" -> user_msg text: {user_msg.get('text', '')[:100]!r}\n"
+                f" -> selected_asset_ids: {selected_ids}"
             )
 
             # Capture state before run to detect changes (e.g. via EventInfoGatherer)
@@ -445,6 +541,11 @@ async def chat_ws(
 
                         await websocket.send_json(response_payload)
                         logger.info(f"Sent final response to client for session {session_id}")
+
+                # Clean up temporary revision state variables after run completion
+                existing_session.state.pop("user_critique", None)
+                existing_session.state.pop("revision_targets", None)
+                existing_session.state.pop("selected_asset_ids", None)
 
                 # After the run finishes, check if the event_info state changed
                 state_after = json.dumps(existing_session.state.get("event_info", {}), sort_keys=True)
