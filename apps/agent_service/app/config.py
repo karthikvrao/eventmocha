@@ -44,15 +44,15 @@ class Settings(BaseSettings):
     oauthlib_insecure_transport: str | None = None
 
     # Model configuration for agents
-    model_orchestrator: str = "gemini-3.5-flash"
+    model_orchestrator: str = "gemini-3.7-flash"
     model_voice_orchestrator: str = "gemini-live-2.5-flash-native-audio"
-    model_event_info_gatherer: str = "gemini-3.5-flash"
-    model_research_and_planner: str = "gemini-3.5-flash"
-    model_content_generation_manager: str = "gemini-3.5-flash"
-    model_response_formatter: str = "gemini-3.5-flash"
-    model_multimodal_content_creator: str = "gemini-3.5-flash"
-    model_productivity_content_creator: str = "gemini-3.5-flash"
-    model_video_generator: str = "gemini-3.5-flash"
+    model_event_info_gatherer: str = "gemini-3.7-flash"
+    model_research_and_planner: str = "gemini-3.7-flash"
+    model_content_generation_manager: str = "gemini-3.7-flash"
+    model_response_formatter: str = "gemini-3.7-flash"
+    model_multimodal_content_creator: str = "gemini-3.7-flash"
+    model_productivity_content_creator: str = "gemini-3.7-flash"
+    model_video_generator: str = "gemini-3.7-flash"
     model_image_generation: str = "gemini-3.1-flash-image"
     model_video_generation: str = "veo-3.1-fast-generate-001"
 

@@ -39,7 +39,6 @@ interface ContentCardProps {
   revisionNotes?: string;
   onFavorite: () => void;
   onDownload?: () => void;
-  onCopy?: () => void;
   onSelect?: () => void;
   onOpenViewer?: () => void;
 }
@@ -66,7 +65,6 @@ export const ContentCard: React.FC<ContentCardProps> = ({
   revisionNotes,
   onFavorite,
   onDownload,
-  onCopy,
   onSelect,
   onOpenViewer,
 }) => {
