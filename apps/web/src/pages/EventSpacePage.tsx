@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { getAuth } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
@@ -29,16 +29,18 @@ export default function EventSpacePage() {
   const [activeFilter, setActiveFilter] = useState('all');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [selectedContentIds, setSelectedContentIds] = useState<string[]>([]);
-  const [isResizing, setIsResizing] = useState(false);
+  const [favorites, setFavorites] = useState<Record<string, boolean>>({});
+  
+  // Media Viewer State
   const [isViewerOpen, setIsViewerOpen] = useState(false);
   const [activeViewerIndex, setActiveViewerIndex] = useState(0);
-  const [favorites, setFavorites] = useState<Record<string, boolean>>({});
 
-  // Dragging refs
+  // Resize Drag State
   const isDraggingLeft = useRef(false);
   const isDraggingRight = useRef(false);
+  const [isResizing, setIsResizing] = useState(false);
 
-  // 1. Session & Live Data Management
+  // Live Event Session Hook (Voice + Text WebSocket)
   const {
     messages,
     contentCards,
@@ -46,25 +48,25 @@ export default function EventSpacePage() {
     isAgentThinking,
     handleSendMessage,
     handleRetryAction,
-    isLoading: isSessionLoading,
-    isAudioActive,
-    isAudioConnecting,
-    audioTranscript,
-    toggleAudioMode,
     sessionInfo,
+    isLoading: isSessionLoading,
+    isVoiceActive,
+    isVoiceConnecting,
+    audioTranscript,
+    toggleVoiceMode,
     micAnalyser,
     playbackAnalyser,
     isMuted,
     toggleMute,
   } = useEventSession(id || '');
 
-  // 2. TanStack Query Hooks (static event info)
-  const { data: eventData } = useEvent(id || '');
-  const activeEventName = eventData?.name || "Loading...";
-
+  // Event Details Query
+  const { data: eventDetails } = useEvent(id || '');
   const createEventMutation = useCreateEvent();
 
-  // Navigation Logic (Auth redirection)
+  const activeEventName = eventDetails?.name || 'Loading...';
+
+  // Auth Guard
   useEffect(() => {
     const firebaseAuth = getAuth();
     const unsubscribe = firebaseAuth.onAuthStateChanged((currentUser) => {
@@ -72,12 +74,16 @@ export default function EventSpacePage() {
         navigate('/login');
       }
     });
+
     return () => unsubscribe();
   }, [navigate]);
 
-  // Handle chat submission (text + optional file attachments)
+  // Handle chat submission (text + optional file attachments + staged asset IDs)
   const handleChatSubmit = (messageText: string, attachedFiles?: File[]) => {
-    handleSendMessage(messageText, attachedFiles);
+    handleSendMessage(messageText, attachedFiles, selectedContentIds);
+    if (selectedContentIds.length > 0) {
+      setSelectedContentIds([]);
+    }
   };
 
   // Filter content based on category
@@ -161,22 +167,78 @@ export default function EventSpacePage() {
     }
   };
 
-  const mediaItems: MediaItem[] = contentCards
-    .filter(cardItem => cardItem.asset_type === 'video' || cardItem.asset_type === 'image')
-    .map((cardItem) => ({
-      id: cardItem.id,
-      title: cardItem.title || 'Media Asset',
-      type: cardItem.asset_type === 'video' ? 'video' : 'image',
-      image: cardItem.public_url,
-      timestamp: formatTime(cardItem.created_at),
-      isFavorite: !!favorites[cardItem.id],
-      isSelected: selectedContentIds.includes(cardItem.id),
-    }));
+  // Group media items by lineage (root_asset_id or id) for deduplicated carousel viewing in the modal
+  const mediaItems: MediaItem[] = useMemo(() => {
+    const visualCards = contentCards.filter(
+      cardItem => 
+        cardItem.asset_type === 'video' || 
+        cardItem.asset_type === 'image' || 
+        !!cardItem.public_url || 
+        cardItem.content_category === 'video' || 
+        cardItem.content_category === 'poster'
+    );
+
+    // Group cards by root_asset_id (or id if root_asset_id is not set)
+    const lineageMap = new Map<string, typeof visualCards>();
+    visualCards.forEach((cardItem) => {
+      const rootKey = cardItem.root_asset_id || cardItem.id;
+      if (!lineageMap.has(rootKey)) {
+        lineageMap.set(rootKey, []);
+      }
+      lineageMap.get(rootKey)!.push(cardItem);
+    });
+
+    const distinctMediaItems: MediaItem[] = [];
+
+    lineageMap.forEach((chainCards, rootKey) => {
+      // Sort versions ascending
+      const sortedVersions = chainCards
+        .slice()
+        .sort((a, b) => (a.version || 1) - (b.version || 1));
+
+      // Use latest version as the active display item
+      const latestCard = sortedVersions[sortedVersions.length - 1];
+
+      const versionItems = sortedVersions.map((verCard) => ({
+        id: verCard.id,
+        title: verCard.title || 'Media Asset',
+        type: ((verCard.asset_type === 'video' || verCard.content_category === 'video') ? 'video' : 'image') as 'poster' | 'video' | 'image',
+        image: verCard.public_url || '',
+        timestamp: formatTime(verCard.created_at),
+        isFavorite: !!favorites[verCard.id],
+        isSelected: selectedContentIds.includes(verCard.id),
+        version: verCard.version || 1,
+        root_asset_id: rootKey,
+        revision_notes: verCard.revision_notes,
+      }));
+
+      distinctMediaItems.push({
+        id: latestCard.id,
+        title: latestCard.title || 'Media Asset',
+        type: ((latestCard.asset_type === 'video' || latestCard.content_category === 'video') ? 'video' : 'image') as 'poster' | 'video' | 'image',
+        image: latestCard.public_url || '',
+        timestamp: formatTime(latestCard.created_at),
+        isFavorite: !!favorites[latestCard.id],
+        isSelected: selectedContentIds.includes(latestCard.id),
+        version: latestCard.version || 1,
+        root_asset_id: rootKey,
+        revision_notes: latestCard.revision_notes,
+        versions: versionItems,
+      });
+    });
+
+    return distinctMediaItems;
+  }, [contentCards, favorites, selectedContentIds]);
 
   const openMediaViewer = (itemId: string) => {
-    const itemIndex = mediaItems.findIndex(cardItem => cardItem.id === itemId);
+    const itemIndex = mediaItems.findIndex(
+      cardItem => cardItem.id === itemId || cardItem.root_asset_id === itemId || (cardItem.versions && cardItem.versions.some(ver => ver.id === itemId))
+    );
     if (itemIndex !== -1) {
       setActiveViewerIndex(itemIndex);
+      setIsViewerOpen(true);
+    } else if (mediaItems.length > 0) {
+      setActiveViewerIndex(0);
       setIsViewerOpen(true);
     }
   };
@@ -342,14 +404,15 @@ export default function EventSpacePage() {
       type: (item.content_category === 'video' ? 'video' : 'poster') as 'poster' | 'video' | 'email',
       image: item.public_url || item.thumbnail_url,
       title: item.title,
+      version: item.version,
     }));
 
   console.log("[EventSpacePage] Rendered. State:", {
     hasSessionInfo: !!sessionInfo,
     isSessionLoading,
     isChatConnected,
-    isAudioActive,
-    isAudioConnecting,
+    isVoiceActive,
+    isVoiceConnecting,
   });
 
   return (
@@ -410,49 +473,54 @@ export default function EventSpacePage() {
                             <div className="h-[2px] flex-1 bg-gradient-to-l from-transparent via-white/10 to-white/20" />
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-x-12 gap-y-16 px-4">
+                          <div className="flex flex-col gap-12 w-full px-2 md:px-4">
                             {items.map((item) => (
-                              <ContentCard 
-                                key={item.id}
-                                id={item.id}
-                                title={item.title || 'Generated Content'}
-                                type={item.content_category === 'email' ? 'email' : item.content_category === 'video' ? 'video' : 'poster'}
-                                subject={item.subject}
-                                image={item.public_url}
-                                content={item.rich_content || item.html_content}
-                                htmlContent={item.rich_content || item.html_content}
-                                isFavorite={!!favorites[item.id]}
-                                isActive={highlightedId === item.id}
-                                isSelected={selectedContentIds.includes(item.id)}
-                                onFavorite={() => toggleFavorite(item.id)}
-                                onCopy={() => handleCopy(item)}
-                                onDownload={() => handleDownload(item)}
-                                onSelect={() => toggleSelect(item.id)}
-                                onOpenViewer={item.asset_type === 'image' || item.asset_type === 'video' ? () => openMediaViewer(item.id) : undefined}
-                              />
-                            ))}
+                                <ContentCard 
+                                  key={item.id}
+                                  id={item.id}
+                                  title={item.title || 'Generated Content'}
+                                  type={item.content_category === 'email' ? 'email' : item.content_category === 'video' ? 'video' : 'poster'}
+                                  subject={item.subject}
+                                  image={item.public_url}
+                                  content={item.rich_content || item.html_content}
+                                  htmlContent={item.rich_content || item.html_content}
+                                  version={item.version}
+                                  revisionNotes={item.revision_notes}
+                                  isFavorite={!!favorites[item.id]}
+                                  isActive={highlightedId === item.id}
+                                  isSelected={selectedContentIds.includes(item.id)}
+                                  onFavorite={() => toggleFavorite(item.id)}
+                                  onDownload={() => handleDownload(item)}
+                                  onSelect={() => toggleSelect(item.id)}
+                                  onOpenViewer={() => openMediaViewer(item.id)}
+                                />
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-32 text-center space-y-6 animate-in fade-in zoom-in-95 duration-500">
-                  <div className="p-6 rounded-3xl bg-white/5 border border-white/10 shadow-2xl">
-                    <HistoryIcon className="h-10 w-10 text-white/20" />
+                        );
+                      })}
                   </div>
-                  <div className="space-y-2 px-6">
-                    <p className="text-sm md:text-base text-white/30 max-w-sm leading-relaxed font-medium">
-                      All generated content, drafts, and assets are organized below. Use the AI Assistant to refine or create more.
-                    </p>
+                ) : (
+                  <div className="flex flex-col items-center justify-center py-32 text-center space-y-6 animate-in fade-in zoom-in-95 duration-500">
+                    <div className="relative">
+                      <div className="w-16 h-16 rounded-3xl bg-neutral-900 border border-neutral-800 flex items-center justify-center shadow-2xl">
+                        <HistoryIcon className="h-8 w-8 text-neutral-600" />
+                      </div>
+                      <div className="absolute inset-0 bg-amber-500/10 blur-xl rounded-full" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-bold text-white tracking-tight">No assets match your filter</h3>
+                      <p className="mt-1 text-sm text-neutral-500 max-w-sm">
+                        Try selecting a different filter tab above or ask the assistant to generate more content.
+                      </p>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
             </div>
           </div>
         </main>
 
-        {/* Right AI Assistant Panel */}
+        {/* Right EM Agent Panel */}
         <AiAssistantPanel 
           isCollapsed={rightSidebarCollapsed}
           width={rightSidebarWidth}
@@ -466,19 +534,20 @@ export default function EventSpacePage() {
           onRemoveSelected={toggleSelect}
           onSend={handleChatSubmit}
           connected={isChatConnected}
-          isAudioActive={isAudioActive}
-          isAudioConnecting={isAudioConnecting}
-          toggleAudioMode={toggleAudioMode}
+          isVoiceActive={isVoiceActive}
+          isVoiceConnecting={isVoiceConnecting}
+          toggleVoiceMode={toggleVoiceMode}
           disableVoice={!sessionInfo || isSessionLoading}
           micAnalyser={micAnalyser}
           playbackAnalyser={playbackAnalyser}
           isMuted={isMuted}
           onToggleMute={toggleMute}
           audioTranscript={audioTranscript}
+          isAgentThinking={isAgentThinking}
         >
           <>
             {/* Real-time Streaming Voice/Audio Transcript */}
-            {isAudioActive && audioTranscript && (
+            {isVoiceActive && audioTranscript && (
               <div className={cn(
                 "flex flex-col gap-2 max-w-[85%] animate-in fade-in duration-200 my-2",
                 audioTranscript.role === 'user' ? "ml-auto items-end" : "mr-auto"
@@ -493,17 +562,11 @@ export default function EventSpacePage() {
                     {audioTranscript.text}
                   </p>
                 </div>
-                <span className={cn(
-                  "text-[10px] text-neutral-400 opacity-80",
-                  audioTranscript.role === 'user' ? "mr-1 text-right" : "ml-1"
-                )}>
-                  {audioTranscript.role === 'user' ? 'You • Speaking...' : 'Assistant • Transcribing...'}
-                </span>
               </div>
             )}
 
-            {/* Typing / thinking indicator — shown while agent generates images */}
-            {isAgentThinking && (
+            {/* Typing / thinking indicator for Text Mode — shown while agent generates response/media */}
+            {!isVoiceActive && isAgentThinking && (
               <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-neutral-900/60 border border-neutral-800 max-w-[85%] mr-auto shadow-sm">
                 <span className="text-xs text-neutral-400">Thinking...</span>
                 <span className="flex gap-1">
@@ -527,7 +590,7 @@ export default function EventSpacePage() {
                 onRetryAction={handleRetryAction}
               />
             ))}
-            {!isChatConnected && messages.length === 0 && !isAudioActive && !isAudioConnecting && (
+            {!isChatConnected && messages.length === 0 && !isVoiceActive && !isVoiceConnecting && (
               <div className="text-sm text-center text-neutral-500 animate-pulse py-10">
                 Connecting to EventMocha Agent...
               </div>

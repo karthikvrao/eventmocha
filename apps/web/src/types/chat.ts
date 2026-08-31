@@ -60,6 +60,11 @@ export interface ContentCard {
   rich_content?: string;
   subject?: string;
   created_at: string;
+  root_asset_id?: string;
+  parent_asset_id?: string | null;
+  version?: number;
+  revision_notes?: string;
+  versions?: ContentCard[];
 }
 
 export const ASSET_TYPES = {
@@ -80,4 +85,8 @@ export interface MediaRef {
   content_category?: string;
   html_content?: string;
   subject?: string;
+  root_asset_id?: string;
+  parent_asset_id?: string | null;
+  version?: number;
+  revision_notes?: string;
 }

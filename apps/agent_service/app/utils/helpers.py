@@ -5,11 +5,11 @@ import uuid
 import asyncio
 import logging
 from html import escape as html_escape
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from PIL import Image
 from google.genai import types
 from app.services.storage_service import storage_svc
-from app.services.firestore_service import gs_to_public_url
+from app.services.firestore_service import gs_to_public_url, get_db_client
 from app.utils.constants import (
     IMAGE_MAX_WIDTH,
     IMAGE_JPEG_QUALITY,
@@ -345,3 +345,168 @@ def parse_agent_response(raw_text: str) -> dict:
         result["text"] = replace_gcs_urls_with_public(raw_text)
 
     return result
+
+
+def extract_planned_media_blueprints(research_and_plan_text: str) -> Dict[str, Any]:
+    """Extracts planned media blueprints (description_as_json, prompt, revision_notes) from RAP output.
+
+    Args:
+        research_and_plan_text: The markdown output containing embedded JSON blocks.
+
+    Returns:
+        Dict with:
+          - 'by_title': Dict mapping slugified titles (e.g. 'instagram_post', 'whatsapp_invite', 'poster') to their blueprint dict.
+          - 'by_category': Dict mapping content categories (e.g. 'poster', 'social_post', 'video') to their blueprint dict.
+          - 'all_blueprints': List of all extracted blueprint dicts.
+    """
+    results: Dict[str, Any] = {
+        "by_title": {},
+        "by_category": {},
+        "all_blueprints": [],
+    }
+    if not research_and_plan_text or not isinstance(research_and_plan_text, str):
+        return results
+
+    json_block_regex = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+    for match in json_block_regex.finditer(research_and_plan_text):
+        raw_json = match.group(1).strip()
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict) and ("description_as_json" in parsed or "prompt" in parsed):
+                category = (parsed.get("asset_type") or parsed.get("content_category") or "poster").lower()
+                title = parsed.get("title") or category
+                slug_title = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")
+                
+                results["by_title"][slug_title] = parsed
+                results["by_category"][category] = parsed
+                results["all_blueprints"].append(parsed)
+        except Exception as parse_err:
+            logger.debug(f"Failed to parse embedded JSON blueprint: {parse_err}")
+
+    return results
+
+
+async def fetch_reference_image_bytes(asset_record: dict) -> Optional[bytes]:
+    """Fetch raw image bytes for an existing asset record from GCS or public URL.
+
+    Args:
+        asset_record: Dictionary containing 'gcs_path', 'public_url', or 'url'.
+
+    Returns:
+        Raw bytes if successfully downloaded, or None.
+    """
+    gcs_path = asset_record.get("gcs_path")
+    if gcs_path:
+        try:
+            return await asyncio.to_thread(storage_svc.download_as_bytes, gcs_path)
+        except Exception as gcs_err:
+            logger.warning(f"Could not download reference image from GCS {gcs_path}: {gcs_err}")
+
+    public_url = asset_record.get("public_url") or asset_record.get("url")
+    if public_url and public_url.startswith("http"):
+        try:
+            import urllib.request
+            def _download_http(url: str) -> bytes:
+                req = urllib.request.Request(url, headers={"User-Agent": "EventMocha/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as response:
+                    return response.read()
+            return await asyncio.to_thread(_download_http, public_url)
+        except Exception as http_err:
+            logger.warning(f"Could not download reference image from HTTP {public_url}: {http_err}")
+    return None
+
+
+async def inject_baseline_html_for_revisions(
+    callback_context: Any,
+    llm_request: Any,
+    include_categories: Optional[List[str]] = None,
+    exclude_categories: Optional[List[str]] = None,
+) -> bool:
+    """Pre-model helper that injects baseline HTML for surgical copy revisions.
+
+    Iterates over staged `revision_targets` in session state, retrieves `rich_content`
+    (from state or Firestore), and appends an unambiguous 1:1 mapped baseline block
+    to `llm_request.contents`.
+
+    Args:
+        callback_context: ADK callback context holding session state.
+        llm_request: ADK LLM request to inject prompt into.
+        include_categories: Optional list of content categories to include (e.g. ['video']).
+        exclude_categories: Optional list of content categories to exclude (e.g. ['video']).
+
+    Returns:
+        True if baseline blocks were injected, False otherwise.
+    """
+    session_state = getattr(callback_context, "state", None) or {}
+    revision_targets = session_state.get("revision_targets") or []
+
+    if not revision_targets:
+        return False
+
+    # Apply category filtering
+    filtered_targets = []
+    for target in revision_targets:
+        cat = (target.get("content_category") or target.get("asset_type") or target.get("type") or "").lower()
+        if include_categories and cat not in [c.lower() for c in include_categories]:
+            continue
+        if exclude_categories and cat in [c.lower() for c in exclude_categories]:
+            continue
+        filtered_targets.append(target)
+
+    if not filtered_targets:
+        return False
+
+    db = get_db_client()
+    baseline_blocks: list[str] = []
+
+    for index, target in enumerate(filtered_targets, start=1):
+        target_id = target.get("asset_id") or target.get("id") or target.get("active_asset_id") or ""
+        title = target.get("title") or "Content Piece"
+        category = target.get("content_category") or target.get("type") or "content"
+        version_num = target.get("version") or 1
+        rich_content = target.get("rich_content")
+
+        # Fallback to Firestore if rich_content not populated in state
+        if not rich_content and target_id and db:
+            try:
+                doc_snap = await db.collection("media_assets").document(target_id).get()
+                if doc_snap.exists:
+                    doc_data = doc_snap.to_dict() or {}
+                    rich_content = doc_data.get("rich_content")
+            except Exception as fetch_err:
+                logger.warning(f"Failed to fetch baseline HTML from Firestore for asset {target_id}: {fetch_err}")
+
+        if rich_content:
+            clean_html = rich_content.strip()
+            baseline_blocks.append(
+                f'### Target {index}: [Title: "{title}" | Category: "{category}" | Asset ID: "{target_id}" | v{version_num}]\n'
+                f'```html\n{clean_html}\n```'
+            )
+
+    if baseline_blocks:
+        prompt_injection = (
+            "## BASELINE HTML COPY FOR TARGETED REVISIONS:\n"
+            + "\n\n".join(baseline_blocks)
+            + "\n\n## INSTRUCTION FOR REVISIONS:\n"
+            "For each targeted asset above:\n"
+            "1. Match the output `<article>` to the corresponding baseline using `data-content-type` and `data-platform`.\n"
+            "2. Treat that baseline HTML as the exact ground truth.\n"
+            "3. Surgically apply ONLY the requested updates from `user_critique` (e.g., updating times, headlines, or imagery).\n"
+            "4. Preserve all other sentences, paragraphs, styling, and hashtags 100% verbatim."
+        )
+
+        logger.info(f"Injecting baseline HTML copy for {len(baseline_blocks)} revision target(s) into prompt.")
+
+        if llm_request.contents is None:
+            llm_request.contents = []
+
+        llm_request.contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part.from_text(text=prompt_injection)],
+            )
+        )
+        return True
+
+    return False
+

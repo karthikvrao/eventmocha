@@ -227,7 +227,9 @@ async def save_media_asset(asset_data: Dict[str, Any]) -> str:
     
     Args:
         asset_data: Dict matching the media_assets schema
-            (event_id, session_id, source, asset_type, gcs_path, etc.)
+            (event_id, session_id, source, asset_type, gcs_path,
+             root_asset_id, parent_asset_id, version, revision_notes,
+             prompt, description_as_json, etc.)
 
     Returns:
         The auto-generated Firestore document ID (= shared asset_id).
@@ -235,13 +237,44 @@ async def save_media_asset(asset_data: Dict[str, Any]) -> str:
     try:
         db = get_db_client()
         doc_ref = db.collection("media_assets").document()
-        asset_data["created_at"] = firestore.SERVER_TIMESTAMP
-        # Ensure public_url is derived from gcs_path if not explicitly set
-        if "public_url" not in asset_data and "gcs_path" in asset_data:
-            asset_data["public_url"] = gs_to_public_url(asset_data["gcs_path"])
-        await doc_ref.set(asset_data)
-        logger.info(f"Saved media asset {doc_ref.id} for event {asset_data.get('event_id')}")
-        return doc_ref.id
+        doc_id = doc_ref.id
+
+        gcs_path = asset_data.get("gcs_path")
+        public_url = asset_data.get("public_url") or (gs_to_public_url(gcs_path) if gcs_path else None)
+
+        record_payload = {
+            "event_id": asset_data.get("event_id"),
+            "session_id": asset_data.get("session_id"),
+            "source": asset_data.get("source", "agent_generated"),
+            "asset_type": asset_data.get("asset_type", "image"),
+            "content_category": asset_data.get("content_category", "poster"),
+            "title": asset_data.get("title", "Generated Media"),
+            "gcs_path": gcs_path,
+            "public_url": public_url,
+            "thumbnail_url": asset_data.get("thumbnail_url"),
+            "mime_type": asset_data.get("mime_type", "image/jpeg"),
+            "rich_content": asset_data.get("rich_content"),
+            "subject": asset_data.get("subject"),
+            "root_asset_id": asset_data.get("root_asset_id") or doc_id,
+            "parent_asset_id": asset_data.get("parent_asset_id", None),
+            "version": asset_data.get("version", 1),
+            "revision_notes": asset_data.get("revision_notes", None),
+            "prompt": asset_data.get("prompt", None),
+            "description_as_json": asset_data.get("description_as_json", None),
+            "created_at": firestore.SERVER_TIMESTAMP,
+        }
+
+        # Include any extra metadata fields passed in asset_data
+        for extra_key, extra_val in asset_data.items():
+            if extra_key not in record_payload:
+                record_payload[extra_key] = extra_val
+
+        await doc_ref.set(record_payload)
+        logger.info(
+            f"Saved media asset doc_id={doc_id} (root={record_payload['root_asset_id']}, "
+            f"v={record_payload['version']}) for event {record_payload.get('event_id')}"
+        )
+        return doc_id
     except Exception as error_message:
         logger.error(f"Error saving media asset: {error_message}")
         raise
@@ -281,3 +314,141 @@ async def get_media_for_event(
     except Exception as error_message:
         logger.error(f"Error fetching media for event {event_id}: {error_message}")
         raise
+
+
+async def hydrate_generated_assets(
+    state: Dict[str, Any],
+    event_id: str,
+    new_asset: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Hydrates or incrementally updates the generated_assets registry in session state.
+    
+    Maintains a flat dictionary of root_asset_id -> AssetEntry in state["generated_assets"].
+
+    Args:
+        state: The ADK session state dictionary.
+        event_id: The ID of the event.
+        new_asset: Optional dict with newly generated asset info to append incrementally.
+    """
+    if "generated_assets" not in state or not isinstance(state["generated_assets"], dict):
+        state["generated_assets"] = {}
+
+    registry = state["generated_assets"]
+
+    # Case 1: Incremental update with newly created asset
+    if new_asset:
+        asset_id = new_asset.get("asset_id") or new_asset.get("id")
+        root_id = new_asset.get("root_asset_id") or asset_id
+        version_num = new_asset.get("version", 1)
+        category_name = new_asset.get("content_category", "unknown")
+        asset_type_val = new_asset.get("asset_type") or ("image" if new_asset.get("public_url") else "document")
+        
+        history_entry = {
+            "asset_id": asset_id,
+            "version": version_num,
+            "parent_asset_id": new_asset.get("parent_asset_id"),
+            "public_url": new_asset.get("public_url") or new_asset.get("url"),
+            "thumbnail_url": new_asset.get("thumbnail_url"),
+            "gcs_path": new_asset.get("gcs_path"),
+            "description_as_json": new_asset.get("description_as_json"),
+            "revision_notes": new_asset.get("revision_notes"),
+            "content_category": category_name,
+            "title": new_asset.get("title"),
+        }
+
+        if root_id not in registry:
+            registry[root_id] = {
+                "root_asset_id": root_id,
+                "active_asset_id": asset_id,
+                "asset_type": asset_type_val,
+                "content_category": category_name,
+                "title": history_entry["title"],
+                "version": version_num,
+                "active_url": history_entry["public_url"],
+                "active_thumbnail_url": history_entry["thumbnail_url"],
+                "gcs_path": history_entry["gcs_path"],
+                "description_as_json": history_entry["description_as_json"],
+                "revision_notes": history_entry["revision_notes"],
+                "history": [history_entry],
+            }
+        else:
+            asset_entry = registry[root_id]
+            asset_entry["active_asset_id"] = asset_id
+            asset_entry["asset_type"] = asset_type_val
+            asset_entry["content_category"] = category_name
+            asset_entry["title"] = history_entry["title"]
+            asset_entry["version"] = version_num
+            asset_entry["active_url"] = history_entry["public_url"]
+            asset_entry["active_thumbnail_url"] = history_entry["thumbnail_url"]
+            asset_entry["gcs_path"] = history_entry["gcs_path"]
+            asset_entry["description_as_json"] = history_entry["description_as_json"]
+            asset_entry["revision_notes"] = history_entry["revision_notes"]
+            
+            # Avoid duplicate history entries
+            if not any(item.get("asset_id") == asset_id for item in asset_entry.get("history", [])):
+                asset_entry.setdefault("history", []).append(history_entry)
+
+        logger.info(f"Incrementally updated generated_assets for root_id={root_id}, v={version_num}")
+        return
+
+    # Case 2: Full hydration from Firestore records
+    try:
+        db_assets = await get_media_for_event(event_id)
+        # Sort ascending by version so history builds in order
+        db_assets.sort(key=lambda item: item.get("version") or 1)
+
+        temp_assets_map: Dict[str, Any] = {}
+
+        for asset_item in db_assets:
+            item_id = asset_item.get("id")
+            root_id = asset_item.get("root_asset_id") or item_id
+            version_num = asset_item.get("version", 1)
+            category_name = asset_item.get("content_category", "unknown")
+            asset_type_val = asset_item.get("asset_type") or ("image" if asset_item.get("public_url") else "document")
+
+            history_entry = {
+                "asset_id": item_id,
+                "version": version_num,
+                "parent_asset_id": asset_item.get("parent_asset_id"),
+                "public_url": asset_item.get("public_url"),
+                "thumbnail_url": asset_item.get("thumbnail_url"),
+                "gcs_path": asset_item.get("gcs_path"),
+                "description_as_json": asset_item.get("description_as_json"),
+                "revision_notes": asset_item.get("revision_notes"),
+                "content_category": category_name,
+                "title": asset_item.get("title"),
+            }
+
+            if root_id not in temp_assets_map:
+                temp_assets_map[root_id] = {
+                    "root_asset_id": root_id,
+                    "active_asset_id": item_id,
+                    "asset_type": asset_type_val,
+                    "content_category": category_name,
+                    "title": history_entry["title"],
+                    "version": version_num,
+                    "active_url": history_entry["public_url"],
+                    "active_thumbnail_url": history_entry["thumbnail_url"],
+                    "gcs_path": history_entry["gcs_path"],
+                    "description_as_json": history_entry["description_as_json"],
+                    "revision_notes": history_entry["revision_notes"],
+                    "history": [history_entry],
+                }
+            else:
+                asset_entry = temp_assets_map[root_id]
+                asset_entry["active_asset_id"] = item_id
+                asset_entry["asset_type"] = asset_type_val
+                asset_entry["content_category"] = category_name
+                asset_entry["title"] = history_entry["title"]
+                asset_entry["version"] = version_num
+                asset_entry["active_url"] = history_entry["public_url"]
+                asset_entry["active_thumbnail_url"] = history_entry["thumbnail_url"]
+                asset_entry["gcs_path"] = history_entry["gcs_path"]
+                asset_entry["description_as_json"] = history_entry["description_as_json"]
+                asset_entry["revision_notes"] = history_entry["revision_notes"]
+                asset_entry.setdefault("history", []).append(history_entry)
+
+        state["generated_assets"] = temp_assets_map
+        logger.info(f"Hydrated generated_assets for event={event_id} ({len(temp_assets_map)} root assets)")
+    except Exception as hydrate_err:
+        logger.warning(f"Failed to hydrate generated_assets for event {event_id}: {hydrate_err}")

@@ -9,7 +9,7 @@ import {
   Video,
   FileText,
   ImageIcon,
-  Plus,
+  // Plus,
   Mic,
   MicOff,
 } from 'lucide-react';
@@ -31,6 +31,7 @@ export interface SelectedContentItem {
   title?: string;
   image?: string;
   emailImage?: string;
+  version?: number;
 }
 
 interface LocalAttachment {
@@ -52,15 +53,16 @@ interface AiAssistantPanelProps {
   children?: React.ReactNode;
   onSend?: (messageText: string, attachedFiles?: File[]) => void;
   connected?: boolean;
-  isAudioActive?: boolean;
-  isAudioConnecting?: boolean;
-  toggleAudioMode?: () => void;
+  isVoiceActive?: boolean;
+  isVoiceConnecting?: boolean;
+  toggleVoiceMode?: () => void;
   disableVoice?: boolean;
   micAnalyser?: AnalyserNode | null;
   playbackAnalyser?: AnalyserNode | null;
   isMuted?: boolean;
   onToggleMute?: () => void;
   audioTranscript?: { text: string; role: 'user' | 'agent' } | null;
+  isAgentThinking?: boolean;
 }
 
 export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ 
@@ -74,17 +76,18 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   children,
   onSend,
   connected = true,
-  isAudioActive = false,
-  isAudioConnecting = false,
-  toggleAudioMode,
+  isVoiceActive = false,
+  isVoiceConnecting = false,
+  toggleVoiceMode,
   disableVoice = false,
   micAnalyser = null,
   playbackAnalyser = null,
   isMuted = false,
   onToggleMute,
   audioTranscript = null,
+  isAgentThinking = false,
 }) => {
-  console.log("[AiAssistantPanel] Rendered. Props:", { connected, isAudioActive, isAudioConnecting, hasToggleAudioMode: !!toggleAudioMode, disableVoice });
+  console.log("[AiAssistantPanel] Rendered. Props:", { connected, isVoiceActive, isVoiceConnecting, hasToggleVoiceMode: !!toggleVoiceMode, disableVoice });
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -204,7 +207,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 <Sparkles className="h-4 w-4 text-amber-400" />
                 <Circle className="absolute -top-1 -right-1 h-2 w-2 fill-amber-400 text-amber-400 animate-pulse" />
               </div>
-              <h2 className="text-sm font-bold tracking-tight text-neutral-100">AI Assistant</h2>
+              <h2 className="text-sm font-bold tracking-tight text-neutral-100">EM Agent</h2>
             </div>
           ) : (
             <div className="mx-auto mt-2">
@@ -215,7 +218,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   </div>
                 </TooltipTrigger>
                 <TooltipContent side="left" className="bg-neutral-900 border-neutral-800 text-xs font-medium">
-                  AI Assistant
+                  EM Agent
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -236,14 +239,26 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         {/* Input Bar */}
         {!isCollapsed && (
           <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/50 animate-in fade-in slide-in-from-bottom-3 duration-300">
+            {/* Thinking Indicator in Voice Mode (Placed directly above the waveform dashboard) */}
+            {isVoiceActive && isAgentThinking && (
+              <div className="flex items-center gap-2 px-3 py-1.5 mb-2 rounded-xl bg-neutral-900/90 border border-neutral-800/80 w-fit mr-auto shadow-sm animate-in fade-in slide-in-from-bottom-2 duration-200">
+                <span className="text-xs text-neutral-300 font-medium">Thinking...</span>
+                <span className="flex gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:0ms]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:150ms]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce [animation-delay:300ms]" />
+                </span>
+              </div>
+            )}
+
             {/* Compact Voice Mode Dashboard (Placed ABOVE the input bar) */}
-            {(isAudioActive || isAudioConnecting) && (
+            {(isVoiceActive || isVoiceConnecting) && (
               <div className="flex items-center gap-2 px-2.5 py-1.5 mb-3 bg-neutral-900/80 border border-neutral-800 rounded-xl shadow-inner h-10 justify-between animate-in slide-in-from-bottom-2 duration-300">
                 {/* Left: Status Indicator */}
                 <div className="flex items-center gap-1.5 shrink-0 pl-1 select-none">
                   <span className={cn(
                     "w-1.5 h-1.5 rounded-full",
-                    isAudioConnecting 
+                    isVoiceConnecting 
                       ? "bg-amber-400 animate-pulse" 
                       : isMuted 
                         ? "bg-red-500" 
@@ -254,7 +269,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                             : "bg-emerald-400 animate-pulse"
                   )} />
                   <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
-                    {isAudioConnecting 
+                    {isVoiceConnecting 
                       ? "Connecting" 
                       : isMuted 
                         ? "Muted" 
@@ -285,7 +300,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         onClick={onToggleMute}
                         variant="ghost"
                         size="icon"
-                        disabled={isAudioConnecting}
+                        disabled={isVoiceConnecting}
                         className={cn(
                           "h-7 w-7 rounded-lg border border-neutral-800 active:scale-95 transition-all cursor-pointer",
                           isMuted 
@@ -314,7 +329,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     <div key={item.id} className="relative group/thumb">
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900 flex items-center justify-center">
+                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900 flex items-center justify-center relative">
                             {item.type === 'email' && <FileText className="h-5 w-5 text-neutral-400" />}
                             {item.type === 'poster' && (
                               item.image ? (
@@ -324,23 +339,27 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                               )
                             )}
                             {item.type === 'video' && (
-                              <div className="relative w-full h-full flex items-center justify-center">
-                                {item.image ? (
-                                  <img src={item.image} alt="" className="absolute inset-0 w-full h-full object-cover opacity-60" />
-                                ) : null}
-                                <Video className="h-4 w-4 text-white drop-shadow-md z-10" />
+                              <div className="w-full h-full bg-neutral-900 flex flex-col items-center justify-center border border-neutral-800 gap-0.5">
+                                <Video className="h-4 w-4 text-amber-400" />
+                                <span className="text-[7px] font-bold text-neutral-400 uppercase tracking-tighter">Video</span>
                               </div>
                             )}
                             {item.type === 'text' && <FileText className="h-5 w-5 text-neutral-400" />}
+
+                            {item.version && item.version > 1 && (
+                              <span className="absolute top-0.5 left-0.5 px-1 py-0.5 rounded text-[8px] font-extrabold bg-amber-500 text-neutral-950 leading-none shadow-sm z-20">
+                                v{item.version}
+                              </span>
+                            )}
                           </div>
                         </TooltipTrigger>
                         <TooltipContent side="top" className="bg-neutral-900 border-neutral-800 text-[10px] font-medium max-w-[200px] break-all">
-                          {item.title || item.type}
+                          {item.title || item.type} {item.version && item.version > 1 ? `(v${item.version})` : ''}
                         </TooltipContent>
                       </Tooltip>
                       <button 
                         onClick={() => onRemoveSelected?.(item.id)}
-                        className="absolute -top-1.5 -right-1.5 bg-neutral-950/90 text-white rounded-full p-0.5 border border-white/20 shadow-lg opacity-0 group-hover/thumb:opacity-100 transition-opacity z-10 cursor-pointer"
+                        className="absolute -top-1.5 -right-1.5 bg-neutral-950/90 text-white rounded-full p-0.5 border border-white/20 shadow-lg opacity-0 group-hover/thumb:opacity-100 transition-opacity z-30 cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -386,7 +405,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 />
                 <Textarea 
                   placeholder={
-                    isAudioActive 
+                    isVoiceActive 
                       ? "Type or speak to Agent..." 
                       : "Type a request..."
                   }
@@ -395,9 +414,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   onKeyDown={handleKeyDown}
                   disabled={!connected}
                   rows={1}
-                  className="pl-20 pr-12 min-h-[44px] max-h-32 py-3 bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 transition-all rounded-xl text-sm resize-none custom-scrollbar"
+                  className="pl-12 pr-12 min-h-[44px] max-h-32 py-3 bg-neutral-900/60 border-neutral-800 focus:border-amber-500/50 transition-all rounded-xl text-sm resize-none custom-scrollbar"
                 />
 
+                {/* Upload attachments button reserved for future enablement
                 <div 
                   className="absolute left-1 bottom-1.5 z-30"
                   onClick={(clickEvent) => {
@@ -422,13 +442,14 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </TooltipContent>
                   </Tooltip>
                 </div>
+                */}
 
-                {toggleAudioMode && (
-                  <div className="absolute left-10 bottom-1.5 z-30">
+                {toggleVoiceMode && (
+                  <div className="absolute left-1.5 bottom-1.5 z-30">
                     <VoiceModeButton
-                      isActive={isAudioActive}
-                      isConnecting={isAudioConnecting}
-                      onClick={toggleAudioMode}
+                      isActive={isVoiceActive}
+                      isConnecting={isVoiceConnecting}
+                      onClick={toggleVoiceMode}
                       disabled={disableVoice}
                     />
                   </div>

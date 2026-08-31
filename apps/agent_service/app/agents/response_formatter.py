@@ -31,7 +31,7 @@ formatter_generate_content_config = genai_types.GenerateContentConfig(
 
 formatter_generate_content_config.thinking_config = get_thinking_config(
     settings.model_response_formatter, 
-    genai_types.ThinkingLevel.MINIMAL
+    genai_types.ThinkingLevel.LOW
 )
 
 response_formatter = LlmAgent(
@@ -64,7 +64,7 @@ agent response into a valid, structured FinalResponse JSON object.
    - `data.text` — the primary markdown message for the user.
    - `data.html_content` — any HTML content if present.
    - `data.productivity_actions` — calendar_events, tasks, email_drafts if present.
-   - `media_assets` — preserve all generated media items (asset_id, url, thumbnail_url, asset_type, content_category, html_content). NEVER drop thumbnail_url or media_assets.
+   - `media_assets` — preserve all generated media items (asset_id, url, thumbnail_url, asset_type, content_category, html_content, version, root_asset_id, parent_asset_id, revision_notes). NEVER drop thumbnail_url, version, or media_assets.
    - `workspace_results` — preserve all workspace MCP action results (action_type, status, message, link). NEVER drop workspace_results.
 3. If agent_response is a valid JSON string matching FinalResponse, pass it through directly.
 4. If agent_response is plain text, wrap it into `data.text`; set other fields to defaults.

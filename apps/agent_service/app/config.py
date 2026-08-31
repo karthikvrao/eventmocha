@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     model_productivity_content_creator: str = "gemini-3.5-flash"
     model_video_generator: str = "gemini-3.5-flash"
     model_image_generation: str = "gemini-3.1-flash-image"
+    model_video_generation: str = "veo-3.1-fast-generate-001"
 
     # Voice / Live API configuration
     voice_mode_enabled: bool = False

@@ -26,6 +26,7 @@ from .video_generator import video_generator
 from .productivity_content_creator import productivity_content_creator
 from ..tools.workspace_tools import workspace_header_provider, WORKSPACE_MCP_TOOLS
 from ..tools.datetime_tool import current_datetime_tool
+from ..tools.revision_tool import stage_revision_tool
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ _tools = [
     AgentTool(agent=multimodal_content_creator),
     AgentTool(agent=productivity_content_creator),
     current_datetime_tool,
+    stage_revision_tool,
 ]
 
 # Conditionally add VideoGenerator (can be disabled via settings)
@@ -233,7 +235,7 @@ content_generation_manager = LlmAgent(
     model=settings.model_content_generation_manager,
     description=(
         "Coordinates event content creation and Google Workspace actions. "
-        "Runs research, executes content generation tools (MultimodalContentCreator, VideoGenerator, "
+        "Runs research tool (ResearchAndPlanner), executes content generation tools (MultimodalContentCreator, VideoGenerator, "
         "ProductivityContentCreator) directly, and executes Google Workspace actions (calendar, tasks, email drafts) "
         "via MCP tools. Returns the complete assembled JSON response containing data, media_assets, and workspace_results."
     ),
@@ -258,6 +260,9 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
 - event_info: {event_info?}
 - user_instructions: {user_instructions?}
 - research_and_plan: {research_and_plan?}
+- user_critique: {user_critique?}
+- revision_targets: {revision_targets?}
+- generated_assets: {generated_assets?}
 - workspace_consent: {workspace_consent?}
 - current_datetime: {current_datetime?}
 - user_timezone: {user_timezone?}
@@ -266,8 +271,8 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
 ## TOOLS AVAILABLE
 
 ### Content Tools (AgentTools) — for generating content data, NOT for executing actions
-- **ResearchAndPlanner** — Searches for current trends + creates a structured content plan.
-  Writes result to `research_and_plan` state key. Skip if research_and_plan is already set.
+- **ResearchAndPlanner** — Creates content generation blueprints or refines existing ones. It writes result to `research_and_plan` state key.
+  When `user_critique` or revision request is present, it runs in Revision Mode (skips search) to update blueprints and copy guidance.
 - **MultimodalContentCreator** — Generates HTML copy with image placeholders in one turn.
    Handles: social posts, email invitations (with HTML body), posters, banners.
    Call ONCE with ALL content types bundled. Returns `html_content`, `media_assets`, `email_drafts`.
@@ -275,7 +280,7 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
    Remind the tool that it MUST output the HTML text layout with [IMAGE: detailed prompt] placeholders at the appropriate positions.
    The research_and_plan in state already has the image prompts — MCC will copy them into the placeholders.
 - **VideoGenerator** — Generates a short event teaser video and uploads it to storage.
-  Call when the user requests video content.
+  Call when the user requests video content or video revision.
 - **ProductivityContentCreator** — Generates structured JSON data for calendar events and tasks.
   ⚠️ This tool only GENERATES DATA — it does NOT create actual calendar events or tasks.
   To actually create events/tasks, you must call the MCP tools below.
@@ -283,6 +288,8 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
 ### Utility Tools
 - **get_current_datetime** — Returns the user's local time, date, and timezone.
   Use to resolve relative dates ("tomorrow", "next Friday", "1pm today").
+- **stage_revision_targets** — Stages matching assets from `generated_assets` into `revision_targets` and sets `user_critique` in state.
+  ⚠️ Call this first when user gives natural language feedback and either `revision_targets` or `user_critique` is empty in state.
 
 ### Google Workspace MCP Tools — these EXECUTE real actions in the user's Google account
 - **manage_event** — Actually creates/updates/deletes Google Calendar events.
@@ -301,29 +308,36 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
    - Do NOT call any tools.
    - Immediately respond with a JSON message asking the user to connect their Google Workspace account.
 
-**2. WORKSPACE-ONLY request** (no content generation needed):
+**2. MEDIA FEEDBACK / REVISION / EDIT REQUEST**:
+   Examples: "make the poster darker", "tweak the banner colors", "make the caption punchier", "make the video faster", or `revision_targets` present in state:
+   - Step A: If `revision_targets` or `user_critique` is empty in state (eg. when user gives natural language feedback):
+     Call `stage_revision_targets(target_assets="...", user_critique="...")` to stage the matching target(s) from `generated_assets` into state.
+   - Step B: Call `ResearchAndPlanner` with the `user_critique` in the tool request. ResearchAndPlanner will run in Revision Mode (skips search) and write the updated plan to `research_and_plan` with refined visual blueprints, cinematic video direction, and copy guidance.
+   - Step C: Call the relevant specialist tool:
+     - For poster / banner / social post / email ➔ Call `MultimodalContentCreator`.
+     - For video ➔ Call `VideoGenerator` (MUST run after ResearchAndPlanner has produced the updated video blueprint in state).
+     Specialist tools read `research_and_plan` to generate the revised media and HTML copy.
+   - Do NOT re-run tools for unselected or unrelated content types.
+
+**3. WORKSPACE-ONLY request** (no content generation needed):
    Examples: "add to calendar", "block my calendar", "create a task", "draft this email"
    - Call `get_current_datetime` first, then call the appropriate MCP tool(s) directly.
    - If email draft → use the email subject and HTML body from the event or research_and_plan; if empty, tell user to generate email first.
    - DO NOT call ResearchAndPlanner, MultimodalContentCreator, ProductivityContentCreator, or VideoGenerator.
    - ONLY use: get_current_datetime + MCP tools (manage_event, manage_task, draft_gmail_message).
 
-**3. CONTENT-ONLY request** (no workspace actions needed):
-   Examples: "make a poster", "create social posts", "generate an email invite"
-   - If research_and_plan is NOT in state → call ResearchAndPlanner first.
-   - Then call MultimodalContentCreator (and VideoGenerator if video requested).
+**4. CONTENT-ONLY request** (no workspace actions needed):
+   Examples: "make a poster", "create social posts", "generate an email invite", "create a video teaser", "generate a promo video clip"
+   - If `research_and_plan` is NOT in state OR if video content is requested: ALWAYS call `ResearchAndPlanner`.
+   - Then call `MultimodalContentCreator` and `VideoGenerator` if video requested.
    - Do NOT call ProductivityContentCreator — it is only for explicit calendar/task requests.
    - Do NOT call any MCP workspace tools (manage_event, manage_task, draft_gmail_message).
 
-**4. CONTENT + WORKSPACE request**:
+**5. CONTENT + WORKSPACE request**:
    Examples: "create a poster and add the event to my calendar"
    - Step A: If research_and_plan not in state → call ResearchAndPlanner.
    - Step B: Call content tools (MultimodalContentCreator, VideoGenerator, ProductivityContentCreator as appropriate).
    - Step C: Call `get_current_datetime` then MCP tools for workspace actions.
-
-**5. EDIT / REGENERATE request**:
-   - Determine which content type needs regeneration.
-   - Call only the relevant tool (no need to re-run ResearchAndPlanner if plan exists).
 
 ## HARD CONSTRAINTS
 - NEVER claim to have performed a workspace action without an actual MCP tool call.

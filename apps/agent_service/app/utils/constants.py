@@ -38,6 +38,9 @@ WORKSPACE_ACTION_LABELS = {
 
 # Regex patterns
 IMAGE_PLACEHOLDER_PATTERN = r'\[\s*IMAGE\s*(?::\s*([^\]]*))?\]'
+REUSE_IMAGE_PATTERN = r'\[\s*REUSE_IMAGE\s*(?::\s*([^\]]*))?\]'
+VIDEO_PLACEHOLDER_PATTERN = r'\[\s*VIDEO\s*(?::\s*([^\]]*))?\]'
+REUSE_VIDEO_PATTERN = r'\[\s*REUSE_VIDEO\s*(?::\s*([^\]]*))?\]'
 
 # Content Categories
 STANDARD_CONTENT_CATEGORIES = ("email", "poster", "video", "social_post")

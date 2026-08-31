@@ -114,6 +114,13 @@ async def voice_chat_websocket(
         except Exception as seed_err:
             logger.error(f"Failed to seed event_info for voice session {session_id}: {seed_err}")
 
+    # Hydrate generated media assets from Firestore into ADK session state
+    try:
+        await firestore_service.hydrate_generated_assets(existing_session.state, event_id)
+        logger.info(f"Hydrated generated assets for voice session {session_id}, event {event_id}")
+    except Exception as hyd_err:
+        logger.warning(f"Failed to hydrate generated assets for voice session: {hyd_err}")
+
     # Prepare initial session state (consent, local time, timezone, initial token)
     pending_state_delta = await prepare_session_state(
         user_id=user_id,
@@ -178,9 +185,92 @@ async def voice_chat_websocket(
                 payload = json.loads(raw_message["text"])
                 msg_type = payload.get("type")
 
-                if msg_type == "text":
+                if msg_type in ("text", "context_update"):
                     text_input = payload.get("text", "")
                     image_urls = payload.get("image_urls", [])
+                    selected_asset_ids = payload.get("selected_asset_ids", [])
+
+                    # If asset IDs are staged with the text/voice message, inject revision target context
+                    if selected_asset_ids:
+                        assets_registry = existing_session.state.get("generated_assets", {})
+                        if not isinstance(assets_registry, dict):
+                            assets_registry = {}
+
+                        resolved_targets = []
+                        for aid in selected_asset_ids:
+                            # 1. Exact match on root_asset_id
+                            if aid in assets_registry:
+                                entry = assets_registry[aid]
+                                resolved_targets.append({
+                                    "asset_id": entry.get("active_asset_id") or entry.get("root_asset_id"),
+                                    "root_asset_id": entry.get("root_asset_id"),
+                                    "active_asset_id": entry.get("active_asset_id"),
+                                    "version": entry.get("version", 1),
+                                    "public_url": entry.get("active_url"),
+                                    "thumbnail_url": entry.get("active_thumbnail_url"),
+                                    "gcs_path": entry.get("gcs_path"),
+                                    "description_as_json": entry.get("description_as_json"),
+                                    "revision_notes": entry.get("revision_notes"),
+                                    "content_category": entry.get("content_category"),
+                                    "asset_type": entry.get("asset_type"),
+                                    "title": entry.get("title"),
+                                })
+                                continue
+
+                            # 2. Check active_asset_id or specific history snapshot across all entries
+                            for entry in assets_registry.values():
+                                if not isinstance(entry, dict):
+                                    continue
+
+                                # Check historical snapshot
+                                history_item = next(
+                                    (h for h in entry.get("history", []) if str(h.get("asset_id")) == str(aid)),
+                                    None
+                                )
+                                if history_item:
+                                    resolved_targets.append({
+                                        "asset_id": history_item.get("asset_id"),
+                                        "root_asset_id": entry.get("root_asset_id"),
+                                        "parent_asset_id": history_item.get("parent_asset_id"),
+                                        "version": history_item.get("version", 1),
+                                        "public_url": history_item.get("public_url"),
+                                        "thumbnail_url": history_item.get("thumbnail_url"),
+                                        "gcs_path": history_item.get("gcs_path"),
+                                        "description_as_json": history_item.get("description_as_json"),
+                                        "revision_notes": history_item.get("revision_notes"),
+                                        "content_category": history_item.get("content_category") or entry.get("content_category"),
+                                        "asset_type": entry.get("asset_type"),
+                                        "title": history_item.get("title") or entry.get("title"),
+                                    })
+                                    break
+
+                                # Check active_asset_id
+                                if str(entry.get("active_asset_id")) == str(aid):
+                                    resolved_targets.append({
+                                        "asset_id": entry.get("active_asset_id"),
+                                        "root_asset_id": entry.get("root_asset_id"),
+                                        "active_asset_id": entry.get("active_asset_id"),
+                                        "version": entry.get("version", 1),
+                                        "public_url": entry.get("active_url"),
+                                        "thumbnail_url": entry.get("active_thumbnail_url"),
+                                        "gcs_path": entry.get("gcs_path"),
+                                        "description_as_json": entry.get("description_as_json"),
+                                        "revision_notes": entry.get("revision_notes"),
+                                        "content_category": entry.get("content_category"),
+                                        "asset_type": entry.get("asset_type"),
+                                        "title": entry.get("title"),
+                                    })
+                                    break
+
+                        existing_session.state["selected_asset_ids"] = selected_asset_ids
+                        if resolved_targets:
+                            existing_session.state["revision_targets"] = resolved_targets
+                            logger.info(
+                                f"[VoiceWS] Staged {len(resolved_targets)} asset(s) for revision: "
+                                f"{[t.get('content_category') for t in resolved_targets]}"
+                            )
+                    if text_input:
+                        existing_session.state["user_critique"] = text_input
 
                     content_parts = []
                     if text_input:
@@ -236,8 +326,22 @@ async def voice_chat_websocket(
 
         event_count = 0
         
+        def update_transcript_buffer(previous_text: str, incoming_chunk: str) -> str:
+            clean_prev = previous_text.strip()
+            clean_inc = incoming_chunk.strip()
+            if not clean_prev:
+                return clean_inc
+            if not clean_inc:
+                return clean_prev
+            if clean_inc.lower().startswith(clean_prev.lower()):
+                return clean_inc
+            if clean_prev.lower().endswith(clean_inc.lower()):
+                return clean_prev
+            return f"{clean_prev} {clean_inc}"
+
         # Turn-level accumulators to group fragmented agent speech chunks into a single message
         accumulated_text_parts = []
+        accumulated_agent_transcript = ""
         accumulated_media_refs = []
         accumulated_workspace_results = []
         accumulated_html_content = ""
@@ -267,6 +371,7 @@ async def voice_chat_websocket(
             if event_item.interrupted:
                 logger.info(f"Agent interrupted in voice session {session_id}")
                 accumulated_text_parts.clear()
+                accumulated_agent_transcript = ""
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
@@ -279,6 +384,7 @@ async def voice_chat_websocket(
             if event_item.input_transcription:
                 # User starts speaking, reset agent accumulators for next turn
                 accumulated_text_parts.clear()
+                accumulated_agent_transcript = ""
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
@@ -290,18 +396,19 @@ async def voice_chat_websocket(
                         "type": WsMessageType.TRANSCRIPT,
                         "role": "user",
                         "text": transcript_text,
-                        "partial": getattr(event_item.input_transcription, "partial", False),
                     })
 
             # ── Agent Speech Transcript ───────────────────────────────────
             elif event_item.output_transcription:
                 transcript_text = event_item.output_transcription.text
                 if transcript_text:
+                    accumulated_agent_transcript = update_transcript_buffer(
+                        accumulated_agent_transcript, transcript_text
+                    )
                     await websocket.send_json({
                         "type": WsMessageType.TRANSCRIPT,
                         "role": "agent",
                         "text": transcript_text,
-                        "partial": getattr(event_item.output_transcription, "partial", False),
                     })
 
             # ── Audio Output Chunk ────────────────────────────────────────
@@ -312,7 +419,7 @@ async def voice_chat_websocket(
                         if mime_type.startswith("audio/"):
                             await websocket.send_bytes(part_elem.inline_data.data)
 
-            # ── Content Accumulation (Agent Content) ──────────────────────
+            # ── Content Accumulation (Agent Visual & Structured Content) ──
             if event_item.content and event_item.content.parts and event_item.author != "user":
                 if event_item.author == AGENT_CONTENT_GENERATION_MANAGER:
                     logger.info("Skipping intermediate CGM response in voice mode")
@@ -323,16 +430,11 @@ async def voice_chat_websocket(
                         if hasattr(part_elem, "text") and part_elem.text
                     ]
                     raw_response_text = "\n".join(text_parts).strip()
+                    
                     if raw_response_text:
-                        # Use the shared parser to extract media, HTML, workspace results
+                        # Extract structured media, HTML, and workspace actions
                         parsed_payload = parse_agent_response(raw_response_text)
                         
-                        # Accumulate text content
-                        text_val = parsed_payload.get("text", raw_response_text)
-                        if text_val:
-                            accumulated_text_parts.append(text_val)
-                        
-                        # Accumulate media/cards
                         if parsed_payload.get("media_refs"):
                             accumulated_media_refs.extend(parsed_payload["media_refs"])
                         if parsed_payload.get("workspace_results"):
@@ -342,6 +444,10 @@ async def voice_chat_websocket(
                                 accumulated_html_content += "\n" + parsed_payload["html_content"]
                             else:
                                 accumulated_html_content = parsed_payload["html_content"]
+                        
+                        # Fallback text only for non-audio final responses
+                        if event_item.is_final_response() and parsed_payload.get("text"):
+                            accumulated_text_parts.append(parsed_payload["text"])
 
             # ── GoAway Event ──────────────────────────────────────────────
             if getattr(event_item, "go_away", False):
@@ -356,7 +462,10 @@ async def voice_chat_websocket(
             # ── Turn Complete (consolidated response message) ────────────
             if getattr(event_item, "turn_complete", False):
                 logger.info(f"Turn complete detected for voice session {session_id}")
-                final_consolidated_text = "\n".join(accumulated_text_parts).strip()
+                # Spoken audio transcription is the authoritative dialogue text for voice turns
+                final_consolidated_text = accumulated_agent_transcript.strip()
+                if not final_consolidated_text and accumulated_text_parts:
+                    final_consolidated_text = "\n".join(accumulated_text_parts).strip()
                 
                 if (final_consolidated_text or accumulated_media_refs or 
                     accumulated_workspace_results or accumulated_html_content):
@@ -371,12 +480,16 @@ async def voice_chat_websocket(
                     await websocket.send_json(response_payload)
                     logger.info(f"Sent consolidated response message for voice session {session_id}")
                 
-                # Reset accumulators for next turn
+                # Reset accumulators and turn-level revision variables for next turn
                 accumulated_text_parts.clear()
+                accumulated_agent_transcript = ""
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
                 last_author = None
+                existing_session.state.pop("user_critique", None)
+                existing_session.state.pop("revision_targets", None)
+                existing_session.state.pop("selected_asset_ids", None)
 
             # ── State Change Detection ────────────────────────────────────
             state_after = json.dumps(
@@ -392,6 +505,9 @@ async def voice_chat_websocket(
 
         # End of run_live generator - send any remaining unsent accumulated content
         final_residual_text = "\n".join(accumulated_text_parts).strip()
+        if not final_residual_text and accumulated_agent_transcript:
+            final_residual_text = accumulated_agent_transcript.strip()
+            
         if (final_residual_text or accumulated_media_refs or 
             accumulated_workspace_results or accumulated_html_content):
             residual_payload = {

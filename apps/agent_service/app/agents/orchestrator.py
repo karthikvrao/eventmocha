@@ -55,7 +55,15 @@ Workspace actions yourself.
              "Create a task: 'Review slides' due tomorrow",
              "Draft an email to alice@example.com about the conference"
 
-**2. event_info HAS all the MINIMUM required details** (Event Name, Type, Mode, Start and End Date/Time, Target Audience.) and user wants content or workspace actions:
+**2. MEDIA FEEDBACK / REVISION / AESTHETIC CRITIQUE**:
+   If the user provides feedback, revision instructions, or aesthetic critiques on
+   already generated media assets (e.g. "make the poster darker", "tweak the banner colors",
+   "make the Instagram caption punchier", "make the video faster", or has selected assets to revise):
+   → Transfer directly to **ContentPipeline**.
+   → Factual event parameter updates (e.g. "date changed to Nov 10", "venue is now Hall B")
+     should route to **EventInfoGatherer** instead.
+
+**3. event_info HAS all the MINIMUM required details** (Event Name, Type, Mode, Start and End Date/Time, Target Audience.) and user wants content or workspace actions:
    - User wants content (generate, create, "go ahead", retry, regenerate)
      → Transfer to **ContentPipeline**.
    - User wants to update event details ("venue changed", "update the date")
@@ -63,12 +71,12 @@ Workspace actions yourself.
    - Pure workspace action ("add to calendar", "create task", "draft email")
      → Transfer to **ContentPipeline**.
 
-**3. event_info IS INCOMPLETE or EMPTY** (Missing any crucial details: Name, Type, Mode, or Start Date/Time) and user wants event content:
+**4. event_info IS INCOMPLETE or EMPTY** (Missing any crucial details: Name, Type, Mode, or Start Date/Time) and user wants event content:
    - Default → Transfer to **EventInfoGatherer** to gather the missing event details.
    - Exception: user explicitly says "skip questions", "just generate", "go ahead directly", "bypass questions"
      → Transfer directly to **ContentPipeline**.
 
-**4. GREETING / GENERAL QUESTION**:
+**5. GREETING / GENERAL QUESTION**:
    Answer briefly (1-2 sentences) then invite the user to start creating content.
    Do NOT transfer to any sub-agent for greetings.
 

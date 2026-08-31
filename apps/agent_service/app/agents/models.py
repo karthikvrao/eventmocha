@@ -109,6 +109,10 @@ class MediaAsset(BaseModel):
     content_category: Optional[str] = Field(default=None, description="Category (poster, email, social_post, video)")
     html_content: Optional[str] = Field(default=None, description="Rich HTML content for cards")
     subject: Optional[str] = Field(default=None, description="Subject line if email")
+    version: Optional[int] = Field(default=None, description="Asset version number (1, 2, 3...)")
+    root_asset_id: Optional[str] = Field(default=None, description="Lineage root asset ID")
+    parent_asset_id: Optional[str] = Field(default=None, description="Immediate predecessor asset ID")
+    revision_notes: Optional[str] = Field(default=None, description="Revision summary or critique notes")
 
 
 class MultimodalContent(BaseModel):
