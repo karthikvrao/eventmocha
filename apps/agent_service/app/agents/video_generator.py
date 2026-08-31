@@ -20,7 +20,12 @@ from app.utils.constants import (
     VIDEO_ASPECT_RATIO,
     VIDEO_DURATION_SECONDS,
 )
-from app.utils.helpers import extract_planned_media_blueprints, extract_articles, build_markdown_summary
+from app.utils.helpers import (
+    extract_planned_media_blueprints,
+    extract_articles,
+    build_markdown_summary,
+    inject_baseline_html_for_revisions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +296,19 @@ video_generate_content_config.thinking_config = get_thinking_config(
     genai_types.ThinkingLevel.MEDIUM
 )
 
+async def inject_video_baseline_callback(
+    callback_context: CallbackContext, llm_request: LlmRequest
+) -> Optional[LlmResponse]:
+    """Pre-model callback that injects baseline video HTML copy for surgical revisions."""
+    logger.info(f"VideoGenerator before_model_callback: llm_request.model={llm_request.model}")
+    await inject_baseline_html_for_revisions(
+        callback_context=callback_context,
+        llm_request=llm_request,
+        include_categories=["video"],
+    )
+    return None
+
+
 video_generator = LlmAgent(
     name="VideoGenerator",
     model=video_model,
@@ -298,6 +316,7 @@ video_generator = LlmAgent(
         "Generates a short event video teaser with rich HTML teaser copy and video placeholders."
     ),
     include_contents="none",
+    before_model_callback=inject_video_baseline_callback,
     after_model_callback=process_generated_video_callback,
     generate_content_config=video_generate_content_config,
     instruction="""\

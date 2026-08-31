@@ -326,8 +326,22 @@ async def voice_chat_websocket(
 
         event_count = 0
         
+        def update_transcript_buffer(previous_text: str, incoming_chunk: str) -> str:
+            clean_prev = previous_text.strip()
+            clean_inc = incoming_chunk.strip()
+            if not clean_prev:
+                return clean_inc
+            if not clean_inc:
+                return clean_prev
+            if clean_inc.lower().startswith(clean_prev.lower()):
+                return clean_inc
+            if clean_prev.lower().endswith(clean_inc.lower()):
+                return clean_prev
+            return f"{clean_prev} {clean_inc}"
+
         # Turn-level accumulators to group fragmented agent speech chunks into a single message
         accumulated_text_parts = []
+        accumulated_agent_transcript = ""
         accumulated_media_refs = []
         accumulated_workspace_results = []
         accumulated_html_content = ""
@@ -357,6 +371,7 @@ async def voice_chat_websocket(
             if event_item.interrupted:
                 logger.info(f"Agent interrupted in voice session {session_id}")
                 accumulated_text_parts.clear()
+                accumulated_agent_transcript = ""
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
@@ -369,6 +384,7 @@ async def voice_chat_websocket(
             if event_item.input_transcription:
                 # User starts speaking, reset agent accumulators for next turn
                 accumulated_text_parts.clear()
+                accumulated_agent_transcript = ""
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
@@ -380,18 +396,19 @@ async def voice_chat_websocket(
                         "type": WsMessageType.TRANSCRIPT,
                         "role": "user",
                         "text": transcript_text,
-                        "partial": getattr(event_item.input_transcription, "partial", False),
                     })
 
             # ── Agent Speech Transcript ───────────────────────────────────
             elif event_item.output_transcription:
                 transcript_text = event_item.output_transcription.text
                 if transcript_text:
+                    accumulated_agent_transcript = update_transcript_buffer(
+                        accumulated_agent_transcript, transcript_text
+                    )
                     await websocket.send_json({
                         "type": WsMessageType.TRANSCRIPT,
                         "role": "agent",
                         "text": transcript_text,
-                        "partial": getattr(event_item.output_transcription, "partial", False),
                     })
 
             # ── Audio Output Chunk ────────────────────────────────────────
@@ -402,7 +419,7 @@ async def voice_chat_websocket(
                         if mime_type.startswith("audio/"):
                             await websocket.send_bytes(part_elem.inline_data.data)
 
-            # ── Content Accumulation (Agent Content) ──────────────────────
+            # ── Content Accumulation (Agent Visual & Structured Content) ──
             if event_item.content and event_item.content.parts and event_item.author != "user":
                 if event_item.author == AGENT_CONTENT_GENERATION_MANAGER:
                     logger.info("Skipping intermediate CGM response in voice mode")
@@ -413,16 +430,11 @@ async def voice_chat_websocket(
                         if hasattr(part_elem, "text") and part_elem.text
                     ]
                     raw_response_text = "\n".join(text_parts).strip()
+                    
                     if raw_response_text:
-                        # Use the shared parser to extract media, HTML, workspace results
+                        # Extract structured media, HTML, and workspace actions
                         parsed_payload = parse_agent_response(raw_response_text)
                         
-                        # Accumulate text content
-                        text_val = parsed_payload.get("text", raw_response_text)
-                        if text_val:
-                            accumulated_text_parts.append(text_val)
-                        
-                        # Accumulate media/cards
                         if parsed_payload.get("media_refs"):
                             accumulated_media_refs.extend(parsed_payload["media_refs"])
                         if parsed_payload.get("workspace_results"):
@@ -432,6 +444,10 @@ async def voice_chat_websocket(
                                 accumulated_html_content += "\n" + parsed_payload["html_content"]
                             else:
                                 accumulated_html_content = parsed_payload["html_content"]
+                        
+                        # Fallback text only for non-audio final responses
+                        if event_item.is_final_response() and parsed_payload.get("text"):
+                            accumulated_text_parts.append(parsed_payload["text"])
 
             # ── GoAway Event ──────────────────────────────────────────────
             if getattr(event_item, "go_away", False):
@@ -446,7 +462,10 @@ async def voice_chat_websocket(
             # ── Turn Complete (consolidated response message) ────────────
             if getattr(event_item, "turn_complete", False):
                 logger.info(f"Turn complete detected for voice session {session_id}")
-                final_consolidated_text = "\n".join(accumulated_text_parts).strip()
+                # Spoken audio transcription is the authoritative dialogue text for voice turns
+                final_consolidated_text = accumulated_agent_transcript.strip()
+                if not final_consolidated_text and accumulated_text_parts:
+                    final_consolidated_text = "\n".join(accumulated_text_parts).strip()
                 
                 if (final_consolidated_text or accumulated_media_refs or 
                     accumulated_workspace_results or accumulated_html_content):
@@ -463,6 +482,7 @@ async def voice_chat_websocket(
                 
                 # Reset accumulators and turn-level revision variables for next turn
                 accumulated_text_parts.clear()
+                accumulated_agent_transcript = ""
                 accumulated_media_refs.clear()
                 accumulated_workspace_results.clear()
                 accumulated_html_content = ""
@@ -485,6 +505,9 @@ async def voice_chat_websocket(
 
         # End of run_live generator - send any remaining unsent accumulated content
         final_residual_text = "\n".join(accumulated_text_parts).strip()
+        if not final_residual_text and accumulated_agent_transcript:
+            final_residual_text = accumulated_agent_transcript.strip()
+            
         if (final_residual_text or accumulated_media_refs or 
             accumulated_workspace_results or accumulated_html_content):
             residual_payload = {

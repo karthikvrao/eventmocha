@@ -9,7 +9,7 @@ from typing import Optional, List, Dict, Any
 from PIL import Image
 from google.genai import types
 from app.services.storage_service import storage_svc
-from app.services.firestore_service import gs_to_public_url
+from app.services.firestore_service import gs_to_public_url, get_db_client
 from app.utils.constants import (
     IMAGE_MAX_WIDTH,
     IMAGE_JPEG_QUALITY,
@@ -414,4 +414,99 @@ async def fetch_reference_image_bytes(asset_record: dict) -> Optional[bytes]:
         except Exception as http_err:
             logger.warning(f"Could not download reference image from HTTP {public_url}: {http_err}")
     return None
+
+
+async def inject_baseline_html_for_revisions(
+    callback_context: Any,
+    llm_request: Any,
+    include_categories: Optional[List[str]] = None,
+    exclude_categories: Optional[List[str]] = None,
+) -> bool:
+    """Pre-model helper that injects baseline HTML for surgical copy revisions.
+
+    Iterates over staged `revision_targets` in session state, retrieves `rich_content`
+    (from state or Firestore), and appends an unambiguous 1:1 mapped baseline block
+    to `llm_request.contents`.
+
+    Args:
+        callback_context: ADK callback context holding session state.
+        llm_request: ADK LLM request to inject prompt into.
+        include_categories: Optional list of content categories to include (e.g. ['video']).
+        exclude_categories: Optional list of content categories to exclude (e.g. ['video']).
+
+    Returns:
+        True if baseline blocks were injected, False otherwise.
+    """
+    session_state = getattr(callback_context, "state", None) or {}
+    revision_targets = session_state.get("revision_targets") or []
+
+    if not revision_targets:
+        return False
+
+    # Apply category filtering
+    filtered_targets = []
+    for target in revision_targets:
+        cat = (target.get("content_category") or target.get("asset_type") or target.get("type") or "").lower()
+        if include_categories and cat not in [c.lower() for c in include_categories]:
+            continue
+        if exclude_categories and cat in [c.lower() for c in exclude_categories]:
+            continue
+        filtered_targets.append(target)
+
+    if not filtered_targets:
+        return False
+
+    db = get_db_client()
+    baseline_blocks: list[str] = []
+
+    for index, target in enumerate(filtered_targets, start=1):
+        target_id = target.get("asset_id") or target.get("id") or target.get("active_asset_id") or ""
+        title = target.get("title") or "Content Piece"
+        category = target.get("content_category") or target.get("type") or "content"
+        version_num = target.get("version") or 1
+        rich_content = target.get("rich_content")
+
+        # Fallback to Firestore if rich_content not populated in state
+        if not rich_content and target_id and db:
+            try:
+                doc_snap = await db.collection("media_assets").document(target_id).get()
+                if doc_snap.exists:
+                    doc_data = doc_snap.to_dict() or {}
+                    rich_content = doc_data.get("rich_content")
+            except Exception as fetch_err:
+                logger.warning(f"Failed to fetch baseline HTML from Firestore for asset {target_id}: {fetch_err}")
+
+        if rich_content:
+            clean_html = rich_content.strip()
+            baseline_blocks.append(
+                f'### Target {index}: [Title: "{title}" | Category: "{category}" | Asset ID: "{target_id}" | v{version_num}]\n'
+                f'```html\n{clean_html}\n```'
+            )
+
+    if baseline_blocks:
+        prompt_injection = (
+            "## BASELINE HTML COPY FOR TARGETED REVISIONS:\n"
+            + "\n\n".join(baseline_blocks)
+            + "\n\n## INSTRUCTION FOR REVISIONS:\n"
+            "For each targeted asset above:\n"
+            "1. Match the output `<article>` to the corresponding baseline using `data-content-type` and `data-platform`.\n"
+            "2. Treat that baseline HTML as the exact ground truth.\n"
+            "3. Surgically apply ONLY the requested updates from `user_critique` (e.g., updating times, headlines, or imagery).\n"
+            "4. Preserve all other sentences, paragraphs, styling, and hashtags 100% verbatim."
+        )
+
+        logger.info(f"Injecting baseline HTML copy for {len(baseline_blocks)} revision target(s) into prompt.")
+
+        if llm_request.contents is None:
+            llm_request.contents = []
+
+        llm_request.contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part.from_text(text=prompt_injection)],
+            )
+        )
+        return True
+
+    return False
 

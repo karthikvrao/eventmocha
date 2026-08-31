@@ -93,49 +93,103 @@ export function useEventSession(eventId: string) {
     eventId,
     userId: sessionInfo?.userId || '',
     sessionId: sessionInfo?.sessionId || '',
-    onTranscript: (incomingText, speechRole, isPartial) => {
+    onTranscript: (incomingText, speechRole) => {
       if (speechRole === 'user') {
-        accumulatedAgentTranscriptRef.current = ''; // User speaks, clear agent transcript
-        // Always accumulate incoming text into the ref so the transcript grows
-        accumulatedUserTranscriptRef.current += incomingText;
-        if (isPartial) {
-          // Show the growing transcript as a single live bubble
-          setAudioTranscript({ text: accumulatedUserTranscriptRef.current, role: speechRole });
-        } else {
-          // Non-partial = end of user utterance — commit to messages
-          const fullUserUtterance = accumulatedUserTranscriptRef.current.trim();
-          accumulatedUserTranscriptRef.current = '';
-          setAudioTranscript(null);
-          if (fullUserUtterance) {
-            setMessages(previousMessages => {
-              const lastMessage = previousMessages[previousMessages.length - 1];
-              if (lastMessage && lastMessage.role === 'user' && lastMessage.text === fullUserUtterance) {
-                console.log("[useEventSession] Skipping duplicate user transcript message:", fullUserUtterance);
-                return previousMessages;
-              }
-              const userTranscriptMessage: ChatMessage = {
-                role: 'user',
-                text: fullUserUtterance,
+        // 1. If agent was previously speaking, commit agent's accumulated transcript as an Agent message
+        const pendingAgentText = accumulatedAgentTranscriptRef.current.trim();
+        if (pendingAgentText) {
+          accumulatedAgentTranscriptRef.current = '';
+          setMessages(previousMessages => {
+            const lastMessage = previousMessages[previousMessages.length - 1];
+            if (lastMessage && lastMessage.role === 'agent' && lastMessage.text === pendingAgentText) {
+              return previousMessages;
+            }
+            return [
+              ...previousMessages,
+              {
+                role: 'agent',
+                text: pendingAgentText,
                 timestamp: formatTime(),
-              };
-              return [...previousMessages, userTranscriptMessage];
-            });
-            setIsAgentThinking(true);
-          }
+              }
+            ];
+          });
         }
+
+        // 2. Update user transcript: replace if cumulative hypothesis update, or append if distinct sentence
+        const previousUserText = accumulatedUserTranscriptRef.current.trim();
+        const cleanIncoming = incomingText.trim();
+        
+        if (!previousUserText || cleanIncoming.toLowerCase().startsWith(previousUserText.toLowerCase())) {
+          accumulatedUserTranscriptRef.current = cleanIncoming;
+        } else if (previousUserText.toLowerCase().endsWith(cleanIncoming.toLowerCase())) {
+          // Already contains incoming text, no-op
+        } else {
+          // Additional sentence in the same turn
+          accumulatedUserTranscriptRef.current = `${previousUserText} ${cleanIncoming}`;
+        }
+        
+        setAudioTranscript({ text: accumulatedUserTranscriptRef.current, role: 'user' });
+        setIsAgentThinking(true);
       } else if (speechRole === 'agent') {
-        accumulatedUserTranscriptRef.current = ''; // Agent speaks, clear user transcript
-        // Always accumulate incoming text into the ref so the transcript grows
-        accumulatedAgentTranscriptRef.current += incomingText;
-        // Show the growing transcript as a single live bubble
-        setAudioTranscript({ text: accumulatedAgentTranscriptRef.current, role: speechRole });
-        if (!isPartial) {
-          setIsAgentThinking(false);
+        // 1. If user was previously speaking, commit user's accumulated transcript as a User message
+        const pendingUserText = accumulatedUserTranscriptRef.current.trim();
+        if (pendingUserText) {
+          accumulatedUserTranscriptRef.current = '';
+          setMessages(previousMessages => {
+            const lastMessage = previousMessages[previousMessages.length - 1];
+            if (lastMessage && lastMessage.role === 'user' && lastMessage.text === pendingUserText) {
+              return previousMessages;
+            }
+            return [
+              ...previousMessages,
+              {
+                role: 'user',
+                text: pendingUserText,
+                timestamp: formatTime(),
+              }
+            ];
+          });
         }
+
+        // 2. Update agent transcript buffer: replace if cumulative update, or append if delta
+        const previousAgentText = accumulatedAgentTranscriptRef.current.trim();
+        const cleanIncoming = incomingText.trim();
+
+        if (!previousAgentText || cleanIncoming.toLowerCase().startsWith(previousAgentText.toLowerCase())) {
+          accumulatedAgentTranscriptRef.current = cleanIncoming;
+        } else if (previousAgentText.toLowerCase().endsWith(cleanIncoming.toLowerCase())) {
+          // Already contains incoming text, no-op
+        } else {
+          accumulatedAgentTranscriptRef.current = `${previousAgentText} ${cleanIncoming}`;
+        }
+
+        setAudioTranscript({ text: accumulatedAgentTranscriptRef.current, role: 'agent' });
+        setIsAgentThinking(false);
       }
     },
     onResponse: (responsePayload) => {
-      // Fallback to accumulated agent transcript text if the response payload has no text
+      setIsAgentThinking(false);
+      // 1. Commit any remaining user utterance if not yet committed
+      const pendingUserText = accumulatedUserTranscriptRef.current.trim();
+      if (pendingUserText) {
+        accumulatedUserTranscriptRef.current = '';
+        setMessages(previousMessages => {
+          const lastMessage = previousMessages[previousMessages.length - 1];
+          if (lastMessage && lastMessage.role === 'user' && lastMessage.text === pendingUserText) {
+            return previousMessages;
+          }
+          return [
+            ...previousMessages,
+            {
+              role: 'user',
+              text: pendingUserText,
+              timestamp: formatTime(),
+            }
+          ];
+        });
+      }
+
+      // 2. Determine final agent response text and commit
       const finalAgentText = (responsePayload.text || accumulatedAgentTranscriptRef.current || '').trim();
       accumulatedAgentTranscriptRef.current = '';
       setAudioTranscript(null);

@@ -170,7 +170,12 @@ export default function EventSpacePage() {
   // Group media items by lineage (root_asset_id or id) for deduplicated carousel viewing in the modal
   const mediaItems: MediaItem[] = useMemo(() => {
     const visualCards = contentCards.filter(
-      cardItem => cardItem.asset_type === 'video' || cardItem.asset_type === 'image'
+      cardItem => 
+        cardItem.asset_type === 'video' || 
+        cardItem.asset_type === 'image' || 
+        !!cardItem.public_url || 
+        cardItem.content_category === 'video' || 
+        cardItem.content_category === 'poster'
     );
 
     // Group cards by root_asset_id (or id if root_asset_id is not set)
@@ -197,8 +202,8 @@ export default function EventSpacePage() {
       const versionItems = sortedVersions.map((verCard) => ({
         id: verCard.id,
         title: verCard.title || 'Media Asset',
-        type: (verCard.asset_type === 'video' ? 'video' : 'image') as 'poster' | 'video' | 'image',
-        image: verCard.public_url,
+        type: ((verCard.asset_type === 'video' || verCard.content_category === 'video') ? 'video' : 'image') as 'poster' | 'video' | 'image',
+        image: verCard.public_url || '',
         timestamp: formatTime(verCard.created_at),
         isFavorite: !!favorites[verCard.id],
         isSelected: selectedContentIds.includes(verCard.id),
@@ -210,8 +215,8 @@ export default function EventSpacePage() {
       distinctMediaItems.push({
         id: latestCard.id,
         title: latestCard.title || 'Media Asset',
-        type: (latestCard.asset_type === 'video' ? 'video' : 'image') as 'poster' | 'video' | 'image',
-        image: latestCard.public_url,
+        type: ((latestCard.asset_type === 'video' || latestCard.content_category === 'video') ? 'video' : 'image') as 'poster' | 'video' | 'image',
+        image: latestCard.public_url || '',
         timestamp: formatTime(latestCard.created_at),
         isFavorite: !!favorites[latestCard.id],
         isSelected: selectedContentIds.includes(latestCard.id),
@@ -231,6 +236,9 @@ export default function EventSpacePage() {
     );
     if (itemIndex !== -1) {
       setActiveViewerIndex(itemIndex);
+      setIsViewerOpen(true);
+    } else if (mediaItems.length > 0) {
+      setActiveViewerIndex(0);
       setIsViewerOpen(true);
     }
   };
@@ -396,6 +404,7 @@ export default function EventSpacePage() {
       type: (item.content_category === 'video' ? 'video' : 'poster') as 'poster' | 'video' | 'email',
       image: item.public_url || item.thumbnail_url,
       title: item.title,
+      version: item.version,
     }));
 
   console.log("[EventSpacePage] Rendered. State:", {
@@ -464,7 +473,7 @@ export default function EventSpacePage() {
                             <div className="h-[2px] flex-1 bg-gradient-to-l from-transparent via-white/10 to-white/20" />
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-x-12 gap-y-16 px-4">
+                          <div className="flex flex-col gap-12 w-full px-2 md:px-4">
                             {items.map((item) => (
                                 <ContentCard 
                                   key={item.id}
@@ -481,10 +490,9 @@ export default function EventSpacePage() {
                                   isActive={highlightedId === item.id}
                                   isSelected={selectedContentIds.includes(item.id)}
                                   onFavorite={() => toggleFavorite(item.id)}
-                                  onCopy={() => handleCopy(item)}
                                   onDownload={() => handleDownload(item)}
                                   onSelect={() => toggleSelect(item.id)}
-                                  onOpenViewer={item.asset_type === 'image' || item.asset_type === 'video' ? () => openMediaViewer(item.id) : undefined}
+                                  onOpenViewer={() => openMediaViewer(item.id)}
                                 />
                               ))}
                             </div>
@@ -535,6 +543,7 @@ export default function EventSpacePage() {
           isMuted={isMuted}
           onToggleMute={toggleMute}
           audioTranscript={audioTranscript}
+          isAgentThinking={isAgentThinking}
         >
           <>
             {/* Real-time Streaming Voice/Audio Transcript */}
@@ -553,17 +562,11 @@ export default function EventSpacePage() {
                     {audioTranscript.text}
                   </p>
                 </div>
-                <span className={cn(
-                  "text-[10px] text-neutral-400 opacity-80",
-                  audioTranscript.role === 'user' ? "mr-1 text-right" : "ml-1"
-                )}>
-                  {audioTranscript.role === 'user' ? 'You • Speaking...' : 'EM Agent • Transcribing...'}
-                </span>
               </div>
             )}
 
-            {/* Typing / thinking indicator — shown while agent generates images */}
-            {isAgentThinking && (
+            {/* Typing / thinking indicator for Text Mode — shown while agent generates response/media */}
+            {!isVoiceActive && isAgentThinking && (
               <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-neutral-900/60 border border-neutral-800 max-w-[85%] mr-auto shadow-sm">
                 <span className="text-xs text-neutral-400">Thinking...</span>
                 <span className="flex gap-1">

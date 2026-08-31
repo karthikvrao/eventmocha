@@ -312,10 +312,10 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
    Examples: "make the poster darker", "tweak the banner colors", "make the caption punchier", "make the video faster", or `revision_targets` present in state:
    - Step A: If `revision_targets` or `user_critique` is empty in state (eg. when user gives natural language feedback):
      Call `stage_revision_targets(target_assets="...", user_critique="...")` to stage the matching target(s) from `generated_assets` into state.
-   - Step B: Call `ResearchAndPlanner` with the `user_critique` in the tool request. ResearchAndPlanner will run in Revision Mode (skips search) and write the updated plan to `research_and_plan` with refined visual blueprints and copy guidance.
+   - Step B: Call `ResearchAndPlanner` with the `user_critique` in the tool request. ResearchAndPlanner will run in Revision Mode (skips search) and write the updated plan to `research_and_plan` with refined visual blueprints, cinematic video direction, and copy guidance.
    - Step C: Call the relevant specialist tool:
      - For poster / banner / social post / email ➔ Call `MultimodalContentCreator`.
-     - For video ➔ Call `VideoGenerator`.
+     - For video ➔ Call `VideoGenerator` (MUST run after ResearchAndPlanner has produced the updated video blueprint in state).
      Specialist tools read `research_and_plan` to generate the revised media and HTML copy.
    - Do NOT re-run tools for unselected or unrelated content types.
 
@@ -327,9 +327,9 @@ ResponseFormatter downstream — you MUST return all data as a structured JSON o
    - ONLY use: get_current_datetime + MCP tools (manage_event, manage_task, draft_gmail_message).
 
 **4. CONTENT-ONLY request** (no workspace actions needed):
-   Examples: "make a poster", "create social posts", "generate an email invite"
-   - If research_and_plan is NOT in state → call ResearchAndPlanner first.
-   - Then call MultimodalContentCreator (and VideoGenerator if video requested).
+   Examples: "make a poster", "create social posts", "generate an email invite", "create a video teaser", "generate a promo video clip"
+   - If `research_and_plan` is NOT in state OR if video content is requested: ALWAYS call `ResearchAndPlanner`.
+   - Then call `MultimodalContentCreator` and `VideoGenerator` if video requested.
    - Do NOT call ProductivityContentCreator — it is only for explicit calendar/task requests.
    - Do NOT call any MCP workspace tools (manage_event, manage_task, draft_gmail_message).
 

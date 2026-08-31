@@ -7,7 +7,8 @@ import {
   Heart, 
   MessageSquarePlus, 
   Copy,
-  Check
+  Check,
+  Video
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/utils';
@@ -72,6 +73,11 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
     ? selectedVersionOverride
     : activeItem;
 
+  // Derive all available versions from activeItem or displayItem so pills never disappear on version switch
+  const availableVersions = (activeItem?.versions && activeItem.versions.length > 0)
+    ? activeItem.versions
+    : (displayItem?.versions || []);
+
   useEffect(() => {
     if (isOpen && filmstripRef.current) {
       const activeBtn = filmstripRef.current.children[currentIndex] as HTMLElement;
@@ -113,16 +119,16 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
           <div className="flex flex-col">
             <div className="flex items-center gap-3">
               <h2 className="text-neutral-100 font-bold text-lg leading-tight">{displayItem.title}</h2>
-              {displayItem.version && displayItem.version > 1 && (
+              {(displayItem.version !== undefined || availableVersions.length > 1) && (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  v{displayItem.version}
+                  v{displayItem.version || 1}
                 </span>
               )}
-              {/* Interactive Version Selector Pills */}
-              {displayItem.versions && displayItem.versions.length > 1 && (
+              {/* Interactive Version Selector Pills (always visible if more than 1 version) */}
+              {availableVersions.length > 1 && (
                 <div className="flex items-center gap-1 ml-2 px-2 py-0.5 bg-neutral-900 border border-neutral-800 rounded-lg">
                   <span className="text-[10px] text-neutral-400 font-medium mr-1 uppercase tracking-wider">Ver:</span>
-                  {displayItem.versions.map((verItem) => (
+                  {availableVersions.map((verItem) => (
                     <button
                       key={verItem.id}
                       onClick={() => {
@@ -174,7 +180,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                   variant="ghost" 
                   size="icon" 
                   className={cn(
-                    "h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors",
+                    "h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer",
                     displayItem.isSelected && "text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20"
                   )}
                   onClick={() => onSelect?.(displayItem.id)}
@@ -190,7 +196,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                 <Button 
                   variant="ghost" 
                   size="icon" 
-                  className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
+                  className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer"
                   onClick={() => onCopy?.(displayItem.id)}
                 >
                   <Copy className="h-5 w-5" />
@@ -205,7 +211,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                   variant="ghost" 
                   size="icon" 
                   className={cn(
-                    "h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors",
+                    "h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer",
                     displayItem.isFavorite && "text-amber-400 fill-amber-400"
                   )}
                   onClick={() => onFavorite?.(displayItem.id)}
@@ -221,7 +227,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                 <Button 
                   variant="ghost" 
                   size="icon" 
-                  className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
+                  className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer"
                   onClick={() => onDownload?.(displayItem.id)}
                 >
                   <Download className="h-5 w-5" />
@@ -230,12 +236,12 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
               <TooltipContent side="bottom">Download</TooltipContent>
             </Tooltip>
 
-            <div className="w-px h-6 bg-neutral-800 mx-2" />
+            <div className="w-[1px] h-6 bg-neutral-800 mx-1" />
 
             <Button 
               variant="ghost" 
               size="icon" 
-              className="h-10 w-10 text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800 transition-colors rounded-full"
+              className="h-10 w-10 text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors cursor-pointer"
               onClick={onClose}
             >
               <X className="h-6 w-6" />
@@ -244,18 +250,21 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
         </div>
 
         {/* Center Content */}
-        <div className="flex-1 relative flex items-center justify-center p-4 group/viewer min-h-0 overflow-hidden">
-          {/* Previous Button */}
+        <div className="flex-1 relative flex items-center justify-center p-4 min-h-0 overflow-hidden">
+          {/* Previous Button - fixed vertically in the viewport so it never jumps */}
           <Button
             variant="ghost"
             size="icon"
-            className="absolute left-6 top-1/2 -translate-y-1/2 z-10 h-12 w-12 rounded-full bg-neutral-900/60 hover:bg-neutral-900 text-neutral-100 backdrop-blur-md opacity-0 group-hover/viewer:opacity-100 transition-opacity active:scale-95 border border-neutral-800"
-            onClick={handlePrevious}
+            className="fixed left-6 top-1/2 -translate-y-1/2 z-40 h-12 w-12 rounded-full bg-neutral-900/90 hover:bg-neutral-800 text-neutral-100 backdrop-blur-md transition-all active:scale-95 border border-neutral-700 shadow-2xl cursor-pointer"
+            onClick={(event) => {
+              event.stopPropagation();
+              handlePrevious();
+            }}
           >
             <ChevronLeft className="h-8 w-8" />
           </Button>
 
-          <div className="relative w-full h-full flex items-center justify-center animate-in zoom-in-95 duration-300">
+          <div className="relative w-full h-full flex items-center justify-center">
             {displayItem.type === 'video' ? (
               <video 
                 src={displayItem.image} 
@@ -272,12 +281,15 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
             )}
           </div>
 
-          {/* Next Button */}
+          {/* Next Button - fixed vertically in the viewport so it never jumps */}
           <Button
             variant="ghost"
             size="icon"
-            className="absolute right-6 top-1/2 -translate-y-1/2 z-10 h-12 w-12 rounded-full bg-neutral-900/60 hover:bg-neutral-900 text-neutral-100 backdrop-blur-md opacity-0 group-hover/viewer:opacity-100 transition-opacity active:scale-95 border border-neutral-800"
-            onClick={handleNext}
+            className="fixed right-6 top-1/2 -translate-y-1/2 z-40 h-12 w-12 rounded-full bg-neutral-900/90 hover:bg-neutral-800 text-neutral-100 backdrop-blur-md transition-all active:scale-95 border border-neutral-700 shadow-2xl cursor-pointer"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleNext();
+            }}
           >
             <ChevronRight className="h-8 w-8" />
           </Button>
@@ -300,11 +312,18 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
                     : "border-transparent opacity-50 hover:opacity-100"
                 )}
               >
-                <img 
-                  src={item.image} 
-                  alt="" 
-                  className="w-full h-full object-cover"
-                />
+                {item.type === 'video' ? (
+                  <div className="w-full h-full bg-neutral-900 flex flex-col items-center justify-center border border-neutral-800 gap-0.5">
+                    <Video className="h-4 w-4 text-amber-400" />
+                    <span className="text-[7px] font-bold text-neutral-400 uppercase tracking-tighter">Video</span>
+                  </div>
+                ) : (
+                  <img 
+                    src={item.image} 
+                    alt="" 
+                    className="w-full h-full object-cover"
+                  />
+                )}
               </button>
             ))}
           </div>

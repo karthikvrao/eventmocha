@@ -22,6 +22,7 @@ from app.services.firestore_service import (
     save_media_asset,
     gs_to_public_url,
     hydrate_generated_assets,
+    get_db_client,
 )
 from app.utils.constants import THUMBNAIL_MAX_WIDTH, IMAGE_PLACEHOLDER_PATTERN, REUSE_IMAGE_PATTERN, STANDARD_CONTENT_CATEGORIES, SOCIAL_KEYWORDS
 from app.utils.helpers import (
@@ -32,6 +33,7 @@ from app.utils.helpers import (
     process_placeholders_with_counter,
     extract_planned_media_blueprints,
     fetch_reference_image_bytes,
+    inject_baseline_html_for_revisions,
 )
 
 logger = logging.getLogger(__name__)
@@ -166,7 +168,8 @@ async def process_generated_images_callback(
         return None
 
     raw_html = "\n\n".join(text_chunks).strip()
-    logger.info(f"process_generated_images_callback: raw_html length={len(raw_html)}. Content:\n{raw_html[:100]}")
+    # logger.info(f"process_generated_images_callback: raw_html length={len(raw_html)}. Content:\n{raw_html[:100]}")
+    logger.info(f"process_generated_images_callback: raw_html length={len(raw_html)}. Content:\n{raw_html}")
 
     session_state = callback_context.state or {}
     event_id = session_state.get("event_id", "unknown_event")
@@ -554,19 +557,31 @@ async def process_generated_images_callback(
         grounding_metadata=llm_response.grounding_metadata,
     )
 
-async def log_mcc_request_config(
+async def inject_baseline_html_for_revisions_callback(
     callback_context: CallbackContext, llm_request: LlmRequest
 ) -> Optional[LlmResponse]:
-    """Logs the config and system instruction sent to the model to help debug image generation."""
+    """Pre-model callback that injects baseline HTML for surgical copy revisions.
+
+    Iterates over staged `revision_targets` in session state, retrieves `rich_content`
+    (from state or Firestore), and appends an unambiguous 1:1 mapped baseline block
+    to `llm_request.contents`.
+    """
     logger.info(f"MCC before_model_callback: llm_request.model={llm_request.model}")
+    #  Uncomment below lines for debugging
     logger.info(f"MCC before_model_callback: response_modalities={llm_request.config.response_modalities if llm_request.config else None}")
     logger.info(f"MCC before_model_callback: tools={llm_request.config.tools if llm_request.config else None}")
-    logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction[:100] if llm_request.config else None}")
-    
+    # logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction[:100] if llm_request.config else None}")
+    logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction if llm_request.config else None}")
     if llm_request.contents:
         for idx, content in enumerate(llm_request.contents):
             logger.info(f"MCC before_model_callback: content[{idx}] parts={content.parts}")
-            
+    #  Uncomment above lines for debugging
+
+    await inject_baseline_html_for_revisions(
+        callback_context=callback_context,
+        llm_request=llm_request,
+        exclude_categories=["video"],
+    )
     return None
 
 
@@ -607,7 +622,8 @@ multimodal_content_creator = LlmAgent(
     ),
     # Stateless within the pipeline — reads all context from session state.
     include_contents="none",
-    before_model_callback=log_mcc_request_config,
+    before_model_callback=inject_baseline_html_for_revisions_callback,
+    after_model_callback=process_generated_images_callback,
 
     # CRITICAL: enable native image generation + retry on rate-limit (429)
     # NOTE: No FunctionTools here — Gemini rejects tools alongside IMAGE response_modalities.
@@ -673,5 +689,4 @@ Example:
 - Write polished, ready-to-use copy. No filler or placeholder text.
 - Email content must include a Subject line and full body with CTA.
 """,
-    after_model_callback=process_generated_images_callback,
 )

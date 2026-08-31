@@ -167,34 +167,34 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                 onClick={() => item.asset_id && onMediaClick?.(item.asset_id)}
                 title={item.title || item.asset_type || "Media Attachment"}
               >
-                {/* Fallback to URL if thumbnail is missing */}
-                {item.asset_type === 'image' || item.thumbnail_url ? (
-                  <img 
-                    src={item.thumbnail_url || item.url} 
-                    alt={item.title || `attachment-${idx}`} 
-                    className="w-full h-full object-cover" 
-                  />
+                {/* Media preview tile (consistent video placeholder vs image) */}
+                {item.asset_type === 'video' ? (
+                  <div className="w-full h-full bg-neutral-900 flex flex-col items-center justify-center border border-neutral-800 gap-0.5">
+                    <Video className="h-5 w-5 text-amber-400" />
+                    <span className="text-[8px] font-bold text-neutral-400 uppercase tracking-tighter">Video</span>
+                  </div>
+                ) : (item.asset_type === 'image' || item.thumbnail_url || item.url) ? (
+                  <div className="relative w-full h-full">
+                    <img 
+                      src={item.thumbnail_url || item.url} 
+                      alt={item.title || `attachment-${idx}`} 
+                      className="w-full h-full object-cover" 
+                    />
+                    <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                      <ImageIcon className="h-3.5 w-3.5 text-white opacity-60 shadow-sm" />
+                    </div>
+                  </div>
                 ) : (
                   <div className="w-full h-full bg-neutral-950/80 flex items-center justify-center">
-                    {item.asset_type === 'video' ? <Video className="h-6 w-6 text-neutral-400" /> : <FileText className="h-6 w-6 text-neutral-400" />}
+                    <FileText className="h-5 w-5 text-neutral-400" />
                   </div>
                 )}
                 
-                {item.version && item.version > 1 && (
+                {item.version !== undefined && item.version !== null && (
                   <span className="absolute top-1 left-1 px-1 py-0.5 rounded text-[9px] font-extrabold bg-amber-500 text-neutral-950 leading-none shadow-sm z-10">
                     v{item.version}
                   </span>
                 )}
-
-                <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                  {item.asset_type === 'image' ? (
-                    <ImageIcon className="h-3.5 w-3.5 text-white opacity-50 shadow-sm" />
-                  ) : item.asset_type === 'video' ? (
-                    <Video className="h-6 w-6 text-white opacity-85 drop-shadow-md" />
-                  ) : (
-                    <FileText className="h-4 w-4 text-white opacity-70" />
-                  )}
-                </div>
               </div>
             ))}
           </div>
