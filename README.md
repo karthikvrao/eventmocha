@@ -1,8 +1,8 @@
 # EventMocha ☕🎪
 
-> AI-Powered Multimodal Event Planning & Content Generation Assistant
+> AI-Powered Multimodal Event Planning & Content Generation App
 
-EventMocha is an intelligent multi-agent platform designed to streamline end-to-end event planning, marketing asset creation, and workflow automation. Powered by **Google ADK**, **Gemini 2.5 / 3.5 Flash**, **Imagen**, **Veo**, and **Google Workspace MCP**, EventMocha transforms high-level event concepts into complete, production-ready promotional campaigns and scheduled calendar workflows in real time.
+EventMocha is an intelligent multi-agent platform designed to streamline end-to-end event planning, marketing asset creation, and workflow automation. Powered by **Google ADK**, **Gemini 2.5 / 3.7 Flash**, **Imagen**, **Veo**, and **Google Workspace MCP**, EventMocha transforms high-level event concepts into complete, production-ready promotional campaigns and scheduled calendar workflows in real time.
 
 ---
 
@@ -62,7 +62,7 @@ For complete architectural diagrams, audio streaming pipelines, and state persis
 |---|---|
 | **Frontend Web App** | React 19, Vite, TanStack Query, TailwindCSS, Web Audio API (AudioWorklet), Lucide Icons |
 | **Agent Service Backend** | Python 3.11+, FastAPI, Google ADK, WebSockets, Uvicorn |
-| **AI & Media Models** | Gemini 3.5 Flash, Gemini 2.5 Flash (Live Voice API), Imagen, Veo |
+| **AI & Media Models** | Gemini 3.7 Flash, Gemini 2.5 Flash (Live Voice API), Imagen, Veo |
 | **Integrations & MCP** | FastMCP (Google Workspace: Calendar, Tasks, Gmail), Google Search Grounding |
 | **Storage & Database** | Cloud Firestore (native mode for sessions and asset lineage), Google Cloud Storage (media storage) |
 | **Identity & Sessions** | Firebase Authentication, Vertex AI Agent Engine (`VertexAiSessionService`) |

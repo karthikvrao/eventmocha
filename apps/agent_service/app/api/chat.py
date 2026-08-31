@@ -473,7 +473,7 @@ async def chat_ws(
                             if hasattr(part_elem, "function_response") and part_elem.function_response:
                                 fn_res = part_elem.function_response
                                 res_str = str(getattr(fn_res, "response", ""))
-                                res_summary = res_str #[:200] + "..." if len(res_str) > 200 else res_str
+                                res_summary = res_str [:200] + "..." if len(res_str) > 200 else res_str
                                 logger.info(f" <- ToolResult: {fn_res.name} = {res_summary}")
                                 # Log the FULL plan from ResearchAndPlanner for debugging
                                 # (the default 200-char truncation hides the image prompts)
@@ -512,8 +512,7 @@ async def chat_ws(
                         # Diagnostic: log full raw response from any responding agent
                         logger.info(
                             f"[chat.py] Final response from author='{event_item.author}' "
-                            # f"(length {len(raw_response_text)} chars):\n{raw_response_text[:100]}"
-                            f"(length {len(raw_response_text)} chars):\n{raw_response_text}"
+                            f"(length {len(raw_response_text)} chars):\n{raw_response_text[:100]}"
                         )
 
                         # CGM is an intermediate step in ContentPipeline; ResponseFormatter

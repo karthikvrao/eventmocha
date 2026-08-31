@@ -570,8 +570,7 @@ async def inject_baseline_html_for_revisions_callback(
     #  Uncomment below lines for debugging
     logger.info(f"MCC before_model_callback: response_modalities={llm_request.config.response_modalities if llm_request.config else None}")
     logger.info(f"MCC before_model_callback: tools={llm_request.config.tools if llm_request.config else None}")
-    # logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction[:100] if llm_request.config else None}")
-    logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction if llm_request.config else None}")
+    logger.info(f"MCC before_model_callback: system_instruction={llm_request.config.system_instruction[:100] if llm_request.config else None}")
     if llm_request.contents:
         for idx, content in enumerate(llm_request.contents):
             logger.info(f"MCC before_model_callback: content[{idx}] parts={content.parts}")
